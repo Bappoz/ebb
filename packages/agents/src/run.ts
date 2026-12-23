@@ -128,7 +128,9 @@ export function countRuns(
     ({ type, payload }) => type === 'startJob' && payload.nodeId === nodeId,
   );
   const tokens = new Set([tokenId, ...started.map(({ payload }) => payload.tokenId)]);
+  // Só uma falha de job devolve a volta: variável chamada agent_X qualquer um grava.
   const unspent = entries
+    .filter(({ type }) => type === 'failJob')
     .flatMap(({ payload }) => recorded(payload))
     .filter((each) => each.nodeId === nodeId && each.run.notStarted);
   const allowed = entries.filter(

@@ -133,11 +133,14 @@ describe('runAgent', () => {
     const outcome = await runAgent(await reviewer(), variables, () =>
       Promise.reject(new AgentFailure('não instalado', {}, false)),
     );
+    if (!('error' in outcome)) throw new Error('deveria ter falhado');
     const missing = { type: 'failJob', payload: { ...outcome } };
     expect(runsRecorded(missing.payload)).toEqual([]);
     const count = (...entries: Parameters<typeof countRuns>[0]) =>
       countRuns(entries, 'Revisar', 't3');
     expect(count(start('t1'), missing)).toEqual({ runs: 0, allowed: 0 });
+    const forged = { type: 'completeTask', payload: { output: outcome.error.details } };
+    expect(count(start('t1'), forged)).toEqual({ runs: 1, allowed: 0 });
     // Cortada no meio: tem começo e não tem fim, e conta.
     expect(count(start('t1'), start('t2'))).toEqual({ runs: 2, allowed: 0 });
     expect(count(start('t1'), retry('t2'), start('t2'), retry('t3'), retry('outro'))).toEqual({

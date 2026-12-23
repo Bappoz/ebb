@@ -183,6 +183,7 @@ export class EbbRuntime {
   ): Promise<CommandResult> {
     const when = at ?? this.now().getTime();
     const { instance, engine } = await this.hydrate(instanceId, when);
+    if (after !== undefined && after !== instance.seq) throw new ConflictError(instance.id);
     if (TERMINAL.has(instance.status)) {
       throw new InstanceTerminatedError(instance.id, instance.status);
     }
@@ -190,7 +191,7 @@ export class EbbRuntime {
 
     const updated = await this.store.append({
       instanceId: instance.id,
-      after: after ?? instance.seq,
+      after: instance.seq,
       status: snapshot.status,
       command: { type: command.type, payload: payloadOf(command), at: when },
       state: { engineVersion: ENGINE_STATE_VERSION, json: JSON.stringify(engine.getState()) },

@@ -1,5 +1,5 @@
 import { ENGINE_STATE_VERSION } from '@bpmn-flow/core';
-import { checksumOf, SqliteStore } from '@ebb/store';
+import { ConflictError, checksumOf, SqliteStore } from '@ebb/store';
 import type { InstanceRecord } from '@ebb/store';
 import { describe, expect, it } from 'vitest';
 import { InstanceNotFoundError, InstanceTerminatedError } from '../src/errors.js';
@@ -258,6 +258,18 @@ describe('EbbRuntime.inspect', () => {
     expect(view.snapshot.status).toBe('completed');
     // O snapshot gravado e o journal contam a mesma história.
     expect((await runtime.replay('inst-1')).steps.at(-1)?.snapshot.status).toBe('completed');
+    store.close();
+  });
+
+  it('startJob só vale para o passo que o worker leu, nem antes nem depois', async () => {
+    const { store, runtime } = await fixture();
+    await runtime.start('Pedido');
+    for (const after of [0, 2]) {
+      await expect(runtime.startJob('inst-1', 't1', 'Separar', after)).rejects.toThrow(
+        ConflictError,
+      );
+    }
+    expect(await store.journal('inst-1')).toHaveLength(1);
     store.close();
   });
 

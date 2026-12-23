@@ -269,6 +269,30 @@ describe('limite de voltas, contado no journal', () => {
     expect(runs.sort()).toEqual([1, 2]);
   });
 
+  it('quem perdeu a trava antes de começar não chama o modelo', async () => {
+    const { store, runtime, id } = await begin(bpmnOf(task('A', 'maxRuns="2"'), [['S', 'A']]));
+    const said: string[] = [];
+    let calls = 0;
+    // Outro worker toma o job entre a trava e o começo deste.
+    const listJobs = store.listJobs.bind(store);
+    store.listJobs = async (filter) => {
+      await store.lockJobs({ type: 'agent', worker: 'w2', count: 1, until: 9e15, now: 8e15 });
+      return listJobs(filter);
+    };
+    await runAgents(store, runtime, {
+      once: true,
+      log: (line) => said.push(line),
+      runner: () => () => {
+        calls += 1;
+        return Promise.resolve({ value: 'ok' });
+      },
+    });
+    expect(calls).toBe(0);
+    expect(said.join()).toContain('a trava venceu');
+    // Não vira falha: o job é do outro.
+    expect((await runtime.inspect(id)).incidents).toEqual([]);
+  });
+
   it('cada retry autoriza uma volta, também nas cópias seguintes', async () => {
     const copies =
       '<bpmn:multiInstanceLoopCharacteristics isSequential="true"><bpmn:loopCardinality>3</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>';

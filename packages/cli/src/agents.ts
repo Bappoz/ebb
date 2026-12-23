@@ -110,6 +110,13 @@ async function begin(
 ): Promise<number | undefined> {
   for (;;) {
     const journal = await store.journal(job.instanceId);
+    // Quem ficou parado além da trava perdeu o job: outro worker pode estar com ele.
+    const [held] = (await store.listJobs({ instanceId: job.instanceId })).filter(
+      ({ tokenId }) => tokenId === job.tokenId,
+    );
+    if (held?.worker !== job.worker || (held?.lockedUntil ?? 0) <= Date.now()) {
+      throw new Error('a trava venceu antes de começar; outro worker assume.');
+    }
     const { runs, allowed } = countRuns(journal, job.nodeId, job.tokenId);
     if (runs >= runLimit(spec) + allowed) return undefined;
     try {
