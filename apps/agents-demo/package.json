@@ -1,0 +1,20 @@
+{
+  "name": "@ebb/agents-demo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A signal box for AI agents: check a diagram and replay a recorded session over it, in the browser.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.lint.json"
+  },
+  "dependencies": {
+    "@bpmn-flow/core": "file:../../../bpmn-flow/packages/core",
+    "@ebb/agents": "^0.0.0"
+  },
+  "devDependencies": {
+    "vite": "^8.3.0"
+  }
+}
