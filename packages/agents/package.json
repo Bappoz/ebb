@@ -1,0 +1,26 @@
+{
+  "name": "@ebb/agents",
+  "version": "0.0.0",
+  "description": "Agents as BPMN activities: read them from the diagram, check the rules the drawing promises, and compare a real session with it.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.lint.json"
+  },
+  "dependencies": {
+    "@bpmn-flow/core": "file:../../../bpmn-flow/packages/core"
+  }
+}

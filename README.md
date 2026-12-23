@@ -192,6 +192,76 @@ morre segurando um job o devolve **quando o lease vence** — não por heartbeat
 Não há timeout de processo filho: um script que trava mantém o worker parado,
 embora o job volte para a fila no fim do lease.
 
+### Agentes de IA no diagrama
+
+Uma atividade pode ser um agente. O diagrama diz quem é, o que pode usar, quanto
+pode gastar e o que tem de devolver:
+
+```xml
+<bpmn:serviceTask id="Revisar" name="Revisar com outra IA">
+  <bpmn:extensionElements>
+    <zeebe:taskDefinition type="agent" />
+    <ebb:agent family="openai" reviews="Implementar" maxRuns="4" budget="1" timeout="600">
+      <ebb:prompt>Revise as mudanças sem commit. O pedido era: {{pedido}}.</ebb:prompt>
+      <ebb:output name="revisaoOk" type="boolean">true quando não há defeito.</ebb:output>
+    </ebb:agent>
+    <ebb:evidence tool="Bash" command="codex (exec|review)" result="ok" />
+  </bpmn:extensionElements>
+</bpmn:serviceTask>
+```
+
+```bash
+ebb agents check examples/entrega-com-agentes.bpmn    # os agentes e o pior caso de gasto
+ebb deploy examples/entrega-com-agentes.bpmn
+ebb start Entrega --var pedido="corrigir o cadastro"
+ebb agents run                                        # chama claude e codex na pasta atual
+ebb agents runs <id>                                  # o que cada um fez, com tokens e custo
+```
+
+Para ensaiar sem gastar: `ebb agents run --simulate examples/entrega-simulada.json`.
+
+**O desenho é conferido antes de rodar.** O `deploy` recusa um diagrama que:
+
+| Regra                     | O que recusa                                                                                    |
+| ------------------------- | ----------------------------------------------------------------------------------------------- |
+| Revisão independente      | `reviews` apontando para um agente da mesma família de modelo.                                  |
+| Pessoa antes do que sai   | `effect="external"` alcançável sem uma tarefa humana depois do último agente que mexeu em algo. |
+| Laço com limite           | Agente dentro de um laço sem `maxRuns`.                                                         |
+| Nada ignorado em silêncio | Atributo desconhecido, prompt vazio, saída sem tipo. Falta de `budget` é aviso.                 |
+
+O erro mostra o caminho no diagrama que prova o problema.
+
+**Rebobinar não gasta.** A resposta do agente entra no journal junto com modelo,
+tokens, custo e id da sessão. `show --at`, o console e `fork` leem de lá; só o que
+vem depois da bifurcação chama um modelo de novo.
+
+**Uma sessão que já aconteceu também dá para conferir.** `ebb:evidence` diz que
+ação comprova cada atividade, e `compare` anda pela sessão gravada do Claude Code
+ou do Codex apontando onde ela saiu do combinado:
+
+```bash
+ebb agents compare examples/entrega-com-agentes.bpmn ~/.claude/projects/<projeto>/<sessão>.jsonl
+```
+
+```
+✗ "Publicar" fora de hora na ação 224 às 21:59 (UTC)
+    o diagrama esperava: Revisar com outra IA ou Implementar
+```
+
+Sai com código 1 quando há desvio, então serve num gancho ou no CI. A leitura é
+local e guarda só ferramenta, comando, arquivo, mensagem da pessoa e se deu certo.
+
+Limites, para não prometer demais:
+
+- O Claude Code é chamado isolado da sua configuração (sem MCP, skills e ajustes
+  pessoais), e o que `tools` não lista é negado. O `CLAUDE.md` do projeto vale.
+- `budget` é cobrado pelo Claude Code, que confere **depois** de cada chamada: pode
+  passar um pouco. O Codex não informa preço nem aceita teto; lá o limite é `timeout`.
+- `tools="Bash"` libera qualquer comando. Quem tem Bash pode publicar sem dizer
+  `effect="external"`: a regra confere o desenho, não adivinha a intenção.
+- `compare` reconhece ações pelo texto do comando. Um arquivo editado por script não
+  aparece como edição, e `ebb:evidence` só vale fora de subprocessos.
+
 ### Testar o processo como código
 
 `@ebb/testing` roda cada cenário em SQLite na memória, com relógio controlado e
@@ -253,8 +323,9 @@ qualquer byte diferente cria.
 | `@ebb/store`   | Persistência. SQLite via `node:sqlite`; Postgres quando houver HA. |
 | `@ebb/runtime` | Ciclo de vida de instância: aplica comando, journala, persiste.    |
 | `@ebb/testing` | Fixture Vitest, relógio, workers dublês e cobertura BPMN.          |
+| `@ebb/agents`  | Agentes no diagrama: leitura, regras e comparação com sessões.     |
 | `@ebb/api`     | HTTP local para o console e integrações.                           |
-| `@ebb/cli`     | Definições, instâncias, jobs, incidentes e `ebb worker`.           |
+| `@ebb/cli`     | Definições, instâncias, jobs, agentes, incidentes e `ebb worker`.  |
 | `apps/console` | Operação, tarefas, incidentes e depurador visual de time-travel.   |
 
 ## Desenvolvimento

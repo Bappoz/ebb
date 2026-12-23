@@ -2,6 +2,8 @@
 import { readFile } from 'node:fs/promises';
 import { EbbRuntime } from '@ebb/runtime';
 import { SqliteStore } from '@ebb/store';
+import { runnerFor, simulatedRunner } from './agent-runners.js';
+import { checkDiagram, compareSession, listRuns, runAgents } from './agents.js';
 import { deploy, list, versions } from './commands.js';
 import { consoleAssets, runConsole } from './console.js';
 import {
@@ -44,6 +46,12 @@ Trabalho:
   ebb resolve <id> <token>              desiste e segue como se tivesse dado certo
   ebb worker <tipo> -- <comando>        executa os jobs de um tipo
 
+Agentes de IA:
+  ebb agents check <arquivo.bpmn>       os agentes do diagrama e o que ele promete
+  ebb agents run [--simulate <json>]    executa os agentes (claude, codex) na pasta atual
+  ebb agents runs <id>                  o que cada agente fez, com tokens e custo
+  ebb agents compare <bpmn> <jsonl>     uma sessão gravada seguiu o diagrama?
+
 Console:
   ebb console [--port N]                depurador de time-travel no navegador (padrão: 4321)
 
@@ -56,7 +64,8 @@ Opções:
   --at <iso>          (tick) instante que o tick usa, em vez do relógio de parede
   --at <n>            (show, fork) o passo do journal, a partir de 1
   --retries N         tentativas automáticas antes de virar incidente (padrão: 0)
-  --once              (worker) uma rodada e sai, em vez de laço
+  --once              (worker, agents run) uma rodada e sai, em vez de laço
+                      (agents compare) o processo só pode acontecer uma vez
   --lease <ms>        (worker) por quanto tempo o job fica travado (padrão: 60000)
   --interval <ms>     (worker) intervalo entre sondagens sem job (padrão: 1000)
   --count <n>         (worker) jobs por rodada (padrão: 1)
@@ -96,6 +105,10 @@ async function main(): Promise<number> {
   // opções globais só existem antes do separador.
   const separatorIndex = argv.indexOf('--');
   const globalArgv = separatorIndex >= 0 ? argv.slice(0, separatorIndex) : argv;
+  // Só leem arquivos: não devem deixar um banco na pasta de quem perguntou.
+  if (command === 'agents' && (argv[1] === 'check' || argv[1] === 'compare')) {
+    return await agentFiles(argv.slice(1));
+  }
   const store = new SqliteStore({ path: resolveStorePath(option(globalArgv, 'store')) });
   const runtime = new EbbRuntime({ store });
   try {
@@ -277,6 +290,8 @@ async function main(): Promise<number> {
         console.log(result.output);
         return result.exitCode;
       }
+      case 'agents':
+        return await agents(argv.slice(1), store, runtime);
       case 'console': {
         let port = 4321;
         if (argv.includes('--port')) {
@@ -302,6 +317,58 @@ async function main(): Promise<number> {
     }
   } finally {
     store.close();
+  }
+}
+
+function missing(value: string | undefined): value is undefined {
+  return value === undefined || value.startsWith('--');
+}
+
+async function agentFiles(argv: string[]): Promise<number> {
+  const [action, diagram, session] = argv;
+  if (missing(diagram)) return usageError('Informe o diagrama.');
+  const xml = await readFile(diagram, 'utf8');
+  if (action === 'compare' && missing(session)) return usageError('Informe a sessão.');
+  const result =
+    action === 'compare' && session
+      ? await compareSession(xml, await readFile(session, 'utf8'), {
+          repeat: !argv.includes('--once'),
+        })
+      : await checkDiagram(xml);
+  console.log(result.output);
+  return result.exitCode;
+}
+
+async function agents(argv: string[], store: SqliteStore, runtime: EbbRuntime): Promise<number> {
+  const [action, first] = argv;
+  switch (action) {
+    case 'runs': {
+      if (missing(first)) return usageError('Informe o id da instância.');
+      const result = await listRuns(store, first);
+      console.log(result.output);
+      return result.exitCode;
+    }
+    case 'run': {
+      const interval = positiveInteger(argv, 'interval');
+      if (interval === INVALID)
+        return usageError(invalidOption('interval', option(argv, 'interval')));
+      const script = option(argv, 'simulate');
+      if (argv.includes('--simulate') && missing(script)) {
+        return usageError('Informe o arquivo da simulação.');
+      }
+      const runner = script
+        ? simulatedRunner(JSON.parse(await readFile(script, 'utf8')) as Record<string, unknown>)
+        : runnerFor;
+      const result = await runAgents(store, runtime, {
+        runner,
+        once: argv.includes('--once'),
+        log: (line) => console.log(line),
+        ...(interval === undefined ? {} : { interval }),
+      });
+      return result.exitCode;
+    }
+    default:
+      return usageError(`Não conheço "ebb agents ${action ?? ''}".`);
   }
 }
 

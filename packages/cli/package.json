@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@bpmn-flow/core": "file:../../../bpmn-flow/packages/core",
+    "@ebb/agents": "^0.0.0",
     "@ebb/api": "^0.0.0",
     "@ebb/console": "^0.0.0",
     "@ebb/runtime": "^0.0.0",

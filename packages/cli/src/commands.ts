@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import { executableProcess, parseBpmn, validateBpmn } from '@bpmn-flow/core';
 import type { ValidationIssue } from '@bpmn-flow/core';
+import { checkAgents, type AgentIssue } from '@ebb/agents';
 import { checksumOf, type Store } from '@ebb/store';
 import { CHECK, CROSS, table, WARN } from './output.js';
 
@@ -76,6 +77,23 @@ export async function deploy(
     };
   }
   const process = executableProcess(model);
+  // Um diagrama que promete revisão independente e aprovação humana é um
+  // contrato: publicar um que não cumpre é pior do que não ter o desenho.
+  const agentIssues = checkAgents(process);
+  const broken = agentIssues.filter((issue) => issue.severity === 'error');
+  const doubtful = agentIssues.filter((issue) => issue.severity === 'warning');
+  const blocking = broken.length > 0 ? broken : options.force ? [] : doubtful;
+  if (blocking.length > 0) {
+    return {
+      output: [
+        `${CROSS} ${blocking.length} problema(s) nos agentes — nada publicado`,
+        ...agentIssueLines(blocking),
+        ...(broken.length > 0 ? [] : ['', 'Publique mesmo assim com --force.']),
+      ].join('\n'),
+      exitCode: 1,
+    };
+  }
+
   const result = await store.deploy({
     processKey: process.id,
     xml,
@@ -129,6 +147,10 @@ export async function versions(store: Store, processKey: string): Promise<Comman
     entry.source ?? '',
   ]);
   return { output: table(['VERSÃO', 'PUBLICADO', 'CONTEÚDO', 'ORIGEM'], rows), exitCode: 0 };
+}
+
+export function agentIssueLines(issues: AgentIssue[]): string[] {
+  return issues.map((issue) => `  ${issue.severity === 'error' ? CROSS : WARN} ${issue.message}`);
 }
 
 function issueLines(issues: ValidationIssue[]): string[] {

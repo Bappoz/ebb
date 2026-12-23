@@ -1,4 +1,5 @@
 import type { ExecutionSnapshot } from '@bpmn-flow/core';
+import { agentVariable, runsIn } from '@ebb/agents';
 import type { ReplayView } from '@ebb/runtime';
 import type { InstanceRecord } from '@ebb/store';
 
@@ -111,13 +112,63 @@ export interface Frame {
   entered: string[];
   gateways: GatewayView[];
   tasks: TaskView[];
+  /** As execuções de agentes de IA até este passo, da primeira à última. */
+  agents: AgentRunView[];
+  /** Quanto elas custaram, quando houve alguma. */
+  agentCost?: string;
 }
 
+export interface AgentRunView {
+  title: string;
+  model: string;
+  detail: string;
+  /** Terminou exatamente neste passo. */
+  current: boolean;
+}
+
+const COUNT = new Intl.NumberFormat('pt-BR');
+
+function dollars(value: number): string {
+  return `US$ ${value.toFixed(value < 0.1 ? 4 : 2).replace('.', ',')}`;
+}
+
+function agentRuns(
+  view: ReplayView,
+  step: number,
+  names: Map<string, string>,
+): Pick<Frame, 'agents' | 'agentCost'> {
+  const agents: AgentRunView[] = [];
+  let cost = 0;
+  let silent = 0;
+  for (const each of view.steps.slice(0, step)) {
+    if (each.command.type !== 'completeJob') continue;
+    for (const { nodeId, run } of runsIn(each.command.output)) {
+      cost += run.cost ?? 0;
+      if (run.cost === undefined) silent += 1;
+      agents.push({
+        title: `${names.get(nodeId) ?? nodeId}${run.run > 1 ? `, volta ${run.run}` : ''}`,
+        model: run.model ?? run.family,
+        detail: [
+          `${COUNT.format(Math.round(run.ms / 100) / 10)} s`,
+          ...(run.inputTokens === undefined
+            ? []
+            : [`${COUNT.format(run.inputTokens + (run.outputTokens ?? 0))} tokens`]),
+          run.cost === undefined ? 'custo não informado' : dollars(run.cost),
+        ].join(' · '),
+        current: each.seq === step,
+      });
+    }
+  }
+  if (agents.length === 0) return { agents };
+  return { agents, agentCost: `${dollars(cost)}${silent > 0 ? `, fora ${silent} sem preço` : ''}` };
+}
+
+/** O registro dos agentes tem seção própria; entre as variáveis só atrapalharia a leitura. */
 function rows(variables: Record<string, unknown>): [string, string][] {
-  return Object.entries(variables).map(([key, value]) => [
-    key,
-    JSON.stringify(value) ?? 'undefined',
-  ]);
+  const hidden = new Set(runsIn(variables).map(({ nodeId }) => agentVariable(nodeId)));
+  return Object.entries(variables)
+    .filter(([key]) => !hidden.has(key))
+    .map(([key, value]) => [key, JSON.stringify(value) ?? 'undefined']);
 }
 
 /**
@@ -129,6 +180,10 @@ export function frameAt(view: ReplayView, step: number): Frame {
   const current = view.steps[step - 1];
   if (!current) throw new RangeError(`Passo ${step} fora do replay [1, ${view.steps.length}].`);
   const { type, ...payload } = current.command;
+  // O nome de quem já esperou por worker está nas tarefas dos passos anteriores.
+  const names = new Map(
+    view.steps.flatMap((each) => each.tasks.map((task) => [task.nodeId, task.name ?? task.nodeId])),
+  );
   return {
     step,
     total: view.steps.length,
@@ -138,6 +193,7 @@ export function frameAt(view: ReplayView, step: number): Frame {
     snapshot: current.snapshot,
     flows: [...new Set(view.steps.slice(0, step).flatMap((each) => each.flows))],
     variables: rows(current.snapshot.variables),
+    ...agentRuns(view, step, names),
     entered: current.entered
       .filter((entry) => entry.event === 'enter')
       .map((entry) => entry.nodeId),

@@ -1188,7 +1188,13 @@ a {
 .kv td {
   padding: 0.3rem 0.2rem;
   border-bottom: 1px solid #edf0f4;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+.kv td:first-child {
+  min-width: 5.5rem;
+  max-width: 9rem;
+  vertical-align: top;
 }
 
 .modal {
@@ -1386,4 +1392,42 @@ a {
   .studio-status {
     text-align: left;
   }
+}
+
+.agent-runs {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-runs li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.1rem 0.75rem;
+  padding-left: 0.7rem;
+  border-left: 3px solid var(--line);
+  font-size: 0.84rem;
+}
+
+.agent-runs li.current {
+  border-color: var(--accent);
+}
+
+.agent-runs span {
+  color: var(--muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.agent-runs small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+
+.agent-cost {
+  margin: 0.75rem 0 0;
+  font-size: 0.84rem;
+  font-weight: 650;
 }

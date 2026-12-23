@@ -20,6 +20,7 @@ decide as escolhas de arquitetura — nada pode quebrar a reprodutibilidade.
 | -------------- | ----------------------------------------------------------------------------- |
 | `@ebb/store`   | Persistência. SQLite via `node:sqlite`; Postgres quando houver HA.            |
 | `@ebb/runtime` | Ciclo de vida de instância: aplica, journala, persiste, replaya.              |
+| `@ebb/agents`  | Agentes de IA no diagrama. Roda no navegador: nada de `node:` aqui.           |
 | `@ebb/api`     | HTTP (Hono), só em loopback: hoje serve o console.                            |
 | `@ebb/cli`     | `ebb deploy`, `ebb ls`, `ebb versions`, o ciclo de instância e `ebb console`. |
 | `apps/console` | Depurador de time-travel no navegador (Vite + TS, sem framework).             |
