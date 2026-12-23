@@ -51,6 +51,16 @@ afterEach(async () => {
 });
 
 describe('ebb (binário construído)', () => {
+  it('argumento vazio é erro de uso, nunca outra coisa', async () => {
+    // `--simulate "$ARQUIVO"` sem a variável não pode virar uma chamada paga.
+    for (const args of [['--simulate', ''], ['--simulate'], ['--simulate=x.json']]) {
+      const result = await ebb('agents', 'run', '--once', ...args);
+      expect(result).toMatchObject({ code: 2 });
+      expect(result.stdout).toContain('arquivo da simulação');
+    }
+    expect(await ebb('agents', 'compare', 'pedido.bpmn', '')).toMatchObject({ code: 2 });
+  });
+
   it('publica, lista e versiona num diretório limpo', async () => {
     const empty = await ebb('ls');
     expect(empty.code).toBe(0);

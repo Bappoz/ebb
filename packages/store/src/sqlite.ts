@@ -6,6 +6,7 @@ import { toJob } from './jobs.js';
 import { migrate } from './migrations.js';
 import { integer, optionalText, text, type Row } from './rows.js';
 import { transaction } from './tx.js';
+import { ConflictError } from './types.js';
 import type {
   AppendInput,
   CommandInput,
@@ -206,16 +207,23 @@ export class SqliteStore implements Store {
 
   append(input: AppendInput): Promise<InstanceRecord> {
     return promised(() => {
-      const seq = this.instanceRow(input.instanceId).seq + 1;
-      return transaction(this.db, () => {
-        this.writeJournal(input.instanceId, seq, input.command);
-        this.writeEngineState(input.instanceId, seq, input.state);
-        this.db
-          .prepare('UPDATE instances SET status = ?, seq = ?, updated_at = ? WHERE id = ?')
-          .run(input.status, seq, this.now().toISOString(), input.instanceId);
-        this.reconcileJobs(input.instanceId, input.jobs);
-        return this.instanceRow(input.instanceId);
-      });
+      return transaction(
+        this.db,
+        () => {
+          const { seq: last } = this.instanceRow(input.instanceId);
+          if (last !== input.after) throw new ConflictError(input.instanceId);
+          const seq = last + 1;
+          this.writeJournal(input.instanceId, seq, input.command);
+          this.writeEngineState(input.instanceId, seq, input.state);
+          this.db
+            .prepare('UPDATE instances SET status = ?, seq = ?, updated_at = ? WHERE id = ?')
+            .run(input.status, seq, this.now().toISOString(), input.instanceId);
+          this.reconcileJobs(input.instanceId, input.jobs);
+          return this.instanceRow(input.instanceId);
+        },
+        // Trava antes de ler o seq: com BEGIN comum, dois processos leriam o mesmo.
+        true,
+      );
     });
   }
 

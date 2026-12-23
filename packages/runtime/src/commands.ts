@@ -27,6 +27,15 @@ export interface StartEngineOptions {
   retry: { attempts: number };
 }
 
+/** Por que um job falhou. */
+export interface JobError {
+  message: string;
+  /** Com código é erro de negócio; sem, falha técnica. */
+  code?: string;
+  /** O que o worker quer deixar registrado da tentativa. O motor não vê. */
+  details?: Record<string, unknown>;
+}
+
 /**
  * Tudo que muda uma instância, como dado.
  *
@@ -39,8 +48,10 @@ export type InstanceCommand =
   | { type: 'completeTask'; tokenId: string; output?: Record<string, unknown> }
   | { type: 'signal'; name: string; output?: Record<string, unknown> }
   | { type: 'tick' }
+  /** Um worker avisa que vai começar. Não muda a instância: deixa o rastro antes do efeito. */
+  | { type: 'startJob'; tokenId: string; nodeId: string }
   | { type: 'completeJob'; tokenId: string; output?: Record<string, unknown> }
-  | { type: 'failJob'; tokenId: string; error: { message: string; code?: string } }
+  | { type: 'failJob'; tokenId: string; error: JobError }
   | { type: 'retryTask'; tokenId: string }
   | { type: 'resolveIncident'; tokenId: string; output?: Record<string, unknown> };
 
@@ -62,6 +73,11 @@ export function applyCommand(
       // Sem argumento de propósito: o relógio do motor já está congelado no
       // instante que o journal gravou.
       return engine.tick();
+    case 'startJob':
+      if (!engine.tasks({ reason: 'job' }).some((task) => task.tokenId === command.tokenId)) {
+        return Promise.reject(new Error(`Nenhum job espera no token ${command.tokenId}.`));
+      }
+      return Promise.resolve(engine.snapshot());
     case 'completeJob':
       return engine.completeTask(command.tokenId, command.output);
     case 'failJob':
@@ -181,19 +197,25 @@ export function commandFromEntry(
       return { type };
     case 'retryTask':
       return { type, tokenId: text('tokenId') };
+    case 'startJob':
+      return { type, tokenId: text('tokenId'), nodeId: text('nodeId') };
     case 'failJob': {
       const error = object('error');
       if (!error || typeof error.message !== 'string') {
         throw new JournalShapeError(seq, 'error.message', 'deveria ser texto');
       }
-      const { code } = error;
+      const { code, details } = error;
       if (code !== undefined && typeof code !== 'string') {
         throw new JournalShapeError(seq, 'error.code', 'deveria ser texto');
       }
       return {
         type,
         tokenId: text('tokenId'),
-        error: { message: error.message, ...(code ? { code } : {}) },
+        error: {
+          message: error.message,
+          ...(code ? { code } : {}),
+          ...(isRecord(details) ? { details } : {}),
+        },
       };
     }
     default:

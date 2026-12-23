@@ -1,5 +1,5 @@
 import { ENGINE_STATE_VERSION } from '@bpmn-flow/core';
-import { checksumOf, SqliteStore } from '@ebb/store';
+import { ConflictError, checksumOf, SqliteStore } from '@ebb/store';
 import type { InstanceRecord } from '@ebb/store';
 import { describe, expect, it } from 'vitest';
 import { InstanceNotFoundError, InstanceTerminatedError } from '../src/errors.js';
@@ -197,6 +197,7 @@ describe('EbbRuntime.inspect', () => {
     // Simula um ebb atualizado lendo o que a versão anterior gravou.
     await store.append({
       instanceId: 'inst-1',
+      after: 1,
       status: 'waiting',
       command: { type: 'tick', payload: {}, at: AT },
       state: { engineVersion: ENGINE_STATE_VERSION - 1, json: '{}' },
@@ -225,6 +226,7 @@ describe('EbbRuntime.inspect', () => {
       const started = await runtime.start('Pedido', { variables: { total: 42 } });
       await store.append({
         instanceId: 'inst-1',
+        after: 1,
         status: 'waiting',
         command: { type: 'tick', payload: {}, at: AT },
         state: { engineVersion: ENGINE_STATE_VERSION, json },
@@ -244,11 +246,39 @@ describe('EbbRuntime.inspect', () => {
     },
   );
 
+  it('dois comandos ao mesmo tempo: nenhum apaga o outro', async () => {
+    const { store, runtime } = await fixture();
+    const { tasks } = await runtime.start('Pedido');
+    await Promise.all([
+      runtime.apply('inst-1', { type: 'tick' }),
+      runtime.apply('inst-1', { type: 'completeTask', tokenId: tasks[0]?.tokenId ?? '' }),
+      runtime.apply('inst-1', { type: 'signal', name: 'nada' }).catch(() => undefined),
+    ]);
+    const view = await runtime.inspect('inst-1');
+    expect(view.snapshot.status).toBe('completed');
+    // O snapshot gravado e o journal contam a mesma história.
+    expect((await runtime.replay('inst-1')).steps.at(-1)?.snapshot.status).toBe('completed');
+    store.close();
+  });
+
+  it('startJob só vale para o passo que o worker leu, nem antes nem depois', async () => {
+    const { store, runtime } = await fixture();
+    await runtime.start('Pedido');
+    for (const after of [0, 2]) {
+      await expect(runtime.startJob('inst-1', 't1', 'Separar', after)).rejects.toThrow(
+        ConflictError,
+      );
+    }
+    expect(await store.journal('inst-1')).toHaveLength(1);
+    store.close();
+  });
+
   it('reconstrói pelo journal quando o snapshot tem a versão certa e a forma errada', async () => {
     const { store, runtime } = await fixture();
     await runtime.start('Pedido', { variables: { total: 42 } });
     await store.append({
       instanceId: 'inst-1',
+      after: 1,
       status: 'waiting',
       command: { type: 'tick', payload: {}, at: AT },
       state: { engineVersion: ENGINE_STATE_VERSION, json: '{"nope":true}' },

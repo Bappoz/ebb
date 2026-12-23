@@ -1,0 +1,11 @@
+{
+  "Implementar": [
+    { "resumo": "Valida o e-mail antes de criar a conta." },
+    { "resumo": "Valida o e-mail e trata endereço com espaço no fim." }
+  ],
+  "Revisar": [
+    { "revisaoOk": false, "revisaoProblemas": "src/conta.ts:14 aceita espaço no fim do endereço." },
+    { "revisaoOk": true, "revisaoProblemas": "" }
+  ],
+  "Publicar": [{ "commit": "0000000" }]
+}

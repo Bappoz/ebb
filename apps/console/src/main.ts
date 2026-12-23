@@ -551,6 +551,24 @@ function paint(target: BpmnFlowViewer, frame: Frame): void {
   status.className = `status-chip ${frame.status}`;
   text('payload', frame.payload);
   section(
+    'agents',
+    'Agentes',
+    frame.agents.length > 0
+      ? [
+          (() => {
+            const list = el('ol', undefined, 'agent-runs');
+            for (const run of frame.agents) {
+              const item = el('li', undefined, run.current ? 'current' : undefined);
+              item.append(el('strong', run.title), el('span', run.model), el('small', run.detail));
+              list.append(item);
+            }
+            return list;
+          })(),
+          el('p', `Total até aqui: ${frame.agentCost ?? ''}`, 'agent-cost'),
+        ]
+      : [],
+  );
+  section(
     'gateways',
     'Gateways',
     frame.gateways.map((gateway) => {

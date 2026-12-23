@@ -16,7 +16,8 @@
   "dependencies": {
     "@bpmn-flow/core": "file:../../../bpmn-flow/packages/core",
     "@bpmn-flow/editor": "file:../../../bpmn-flow/packages/editor",
-    "@bpmn-flow/viewer": "file:../../../bpmn-flow/packages/viewer"
+    "@bpmn-flow/viewer": "file:../../../bpmn-flow/packages/viewer",
+    "@ebb/agents": "^0.0.0"
   },
   "devDependencies": {
     "@ebb/api": "^0.0.0",

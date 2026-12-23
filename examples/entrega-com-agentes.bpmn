@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:zeebe="http://camunda.org/schema/zeebe/1.0"
+  xmlns:ebb="https://github.com/Bappoz/ebb/agents"
+  id="Entrega_defs" targetNamespace="https://github.com/Bappoz/ebb/examples">
+  <bpmn:process id="Entrega" name="Entrega com agentes" isExecutable="true">
+    <bpmn:startEvent id="Pedido" name="Pedido">
+      <bpmn:outgoing>f_inicio</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="Implementar" name="Implementar">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="agent" />
+        <ebb:agent family="anthropic" tools="Read Grep Glob Edit Write" maxRuns="4" budget="2" timeout="900">
+          <ebb:prompt>Faça esta mudança no repositório, com testes: {{pedido}}. Não faça commit. Falha dos testes na volta anterior, se houve: {{testesFalha?}}. Problemas da revisão anterior, se houve: {{revisaoProblemas?}}.</ebb:prompt>
+          <ebb:output name="resumo" type="string">O que mudou, em até três frases.</ebb:output>
+        </ebb:agent>
+        <ebb:evidence tool="Edit|Write|MultiEdit|NotebookEdit" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>f_inicio</bpmn:incoming>
+      <bpmn:incoming>f_testes_falha</bpmn:incoming>
+      <bpmn:incoming>f_revisao_falha</bpmn:incoming>
+      <bpmn:outgoing>f_testar</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Testar" name="Rodar os testes">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="testes" />
+        <ebb:evidence tool="Bash" command="\b(npm|pnpm|yarn) (run )?(test|verify)\b|\bvitest run\b|\bcargo test\b|\bpytest\b" result="ok" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>f_testar</bpmn:incoming>
+      <bpmn:outgoing>f_testado</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="TestesOk" name="Testes passaram?" default="f_testes_falha">
+      <bpmn:incoming>f_testado</bpmn:incoming>
+      <bpmn:outgoing>f_testes_ok</bpmn:outgoing>
+      <bpmn:outgoing>f_testes_falha</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Revisar" name="Revisar com outra IA">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="agent" />
+        <ebb:agent family="openai" reviews="Implementar" maxRuns="4" budget="1" timeout="600">
+          <ebb:prompt>Revise as mudanças ainda sem commit deste repositório. O pedido era: {{pedido}}. O autor resumiu assim: {{resumo}}. Confira o código, não o resumo. Aponte só defeitos que você consegue demonstrar.</ebb:prompt>
+          <ebb:output name="revisaoOk" type="boolean">true só quando não há defeito que impeça publicar.</ebb:output>
+          <ebb:output name="revisaoProblemas" type="string">Os defeitos, um por linha, com arquivo e linha. Vazio quando não há.</ebb:output>
+        </ebb:agent>
+        <ebb:evidence tool="Bash" command="\bcodex (exec|review)\b" result="ok" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>f_testes_ok</bpmn:incoming>
+      <bpmn:outgoing>f_revisado</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="RevisaoOk" name="Revisão limpa?" default="f_revisao_falha">
+      <bpmn:incoming>f_revisado</bpmn:incoming>
+      <bpmn:outgoing>f_revisao_ok</bpmn:outgoing>
+      <bpmn:outgoing>f_revisao_falha</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Aprovar" name="Pessoa aprova">
+      <bpmn:extensionElements>
+        <ebb:evidence tool="User" text="^\s*(ok|sim|pode|aprovado|publica|manda|segue|yes|go ahead|ship it|approved)\b" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>f_revisao_ok</bpmn:incoming>
+      <bpmn:outgoing>f_aprovado</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="PessoaOk" name="Aprovou?" default="f_pessoa_nao">
+      <bpmn:incoming>f_aprovado</bpmn:incoming>
+      <bpmn:outgoing>f_pessoa_ok</bpmn:outgoing>
+      <bpmn:outgoing>f_pessoa_nao</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Publicar" name="Publicar">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="agent" />
+        <ebb:agent family="anthropic" tools="Read Bash" effect="external" maxRuns="1" budget="0.5" timeout="300">
+          <ebb:prompt>Faça commit das mudanças com a mensagem baseada em: {{resumo}}. Depois faça push da branch atual. Não mude nenhum arquivo.</ebb:prompt>
+          <ebb:output name="commit" type="string">O hash do commit publicado.</ebb:output>
+        </ebb:agent>
+        <ebb:evidence tool="Bash" command="\bgit push\b|\bgh pr merge\b" result="ok" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>f_pessoa_ok</bpmn:incoming>
+      <bpmn:outgoing>f_publicado</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="Publicado" name="Publicado">
+      <bpmn:incoming>f_publicado</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="Descartado" name="Descartado">
+      <bpmn:incoming>f_pessoa_nao</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="f_inicio" sourceRef="Pedido" targetRef="Implementar" />
+    <bpmn:sequenceFlow id="f_testar" sourceRef="Implementar" targetRef="Testar" />
+    <bpmn:sequenceFlow id="f_testado" sourceRef="Testar" targetRef="TestesOk" />
+    <bpmn:sequenceFlow id="f_testes_ok" sourceRef="TestesOk" targetRef="Revisar" name="passaram">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">testesOk == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f_testes_falha" sourceRef="TestesOk" targetRef="Implementar" name="falharam" />
+    <bpmn:sequenceFlow id="f_revisado" sourceRef="Revisar" targetRef="RevisaoOk" />
+    <bpmn:sequenceFlow id="f_revisao_ok" sourceRef="RevisaoOk" targetRef="Aprovar" name="sem problemas">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">revisaoOk == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f_revisao_falha" sourceRef="RevisaoOk" targetRef="Implementar" name="achou problema" />
+    <bpmn:sequenceFlow id="f_aprovado" sourceRef="Aprovar" targetRef="PessoaOk" />
+    <bpmn:sequenceFlow id="f_pessoa_ok" sourceRef="PessoaOk" targetRef="Publicar" name="pode publicar">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">aprovado == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f_pessoa_nao" sourceRef="PessoaOk" targetRef="Descartado" name="não" />
+    <bpmn:sequenceFlow id="f_publicado" sourceRef="Publicar" targetRef="Publicado" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Entrega_diagrama">
+    <bpmndi:BPMNPlane id="Entrega_plano" bpmnElement="Entrega">
+      <bpmndi:BPMNShape id="Pedido_di" bpmnElement="Pedido">
+        <dc:Bounds x="150" y="222" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="128" y="264" width="80" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Implementar_di" bpmnElement="Implementar">
+        <dc:Bounds x="250" y="200" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Testar_di" bpmnElement="Testar">
+        <dc:Bounds x="430" y="200" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="TestesOk_di" bpmnElement="TestesOk" isMarkerVisible="true">
+        <dc:Bounds x="605" y="215" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="585" y="191" width="90" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Revisar_di" bpmnElement="Revisar">
+        <dc:Bounds x="750" y="200" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="RevisaoOk_di" bpmnElement="RevisaoOk" isMarkerVisible="true">
+        <dc:Bounds x="925" y="215" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="905" y="271" width="90" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Aprovar_di" bpmnElement="Aprovar">
+        <dc:Bounds x="1080" y="200" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="PessoaOk_di" bpmnElement="PessoaOk" isMarkerVisible="true">
+        <dc:Bounds x="1255" y="215" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="1235" y="191" width="90" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Publicar_di" bpmnElement="Publicar">
+        <dc:Bounds x="1410" y="200" width="120" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Publicado_di" bpmnElement="Publicado">
+        <dc:Bounds x="1590" y="222" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="1568" y="264" width="80" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Descartado_di" bpmnElement="Descartado">
+        <dc:Bounds x="1262" y="372" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="1240" y="414" width="80" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="f_inicio_di" bpmnElement="f_inicio">
+        <di:waypoint x="186" y="240" />
+        <di:waypoint x="250" y="240" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f_testar_di" bpmnElement="f_testar">
+        <di:waypoint x="370" y="240" />
+        <di:waypoint x="430" y="240" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f_testado_di" bpmnElement="f_testado">
+        <di:waypoint x="550" y="240" />
+        <di:waypoint x="605" y="240" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f_testes_ok_di" bpmnElement="f_testes_ok">
+        <di:waypoint x="655" y="240" />
+        <di:waypoint x="750" y="240" />
+        <bpmndi:BPMNLabel><dc:Bounds x="672" y="222" width="48" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f_testes_falha_di" bpmnElement="f_testes_falha">
+        <di:waypoint x="630" y="265" />
+        <di:waypoint x="630" y="340" />
+        <di:waypoint x="330" y="340" />
+        <di:waypoint x="330" y="280" />
+        <bpmndi:BPMNLabel><dc:Bounds x="480" y="322" width="48" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f_revisado_di" bpmnElement="f_revisado">
+        <di:waypoint x="870" y="240" />
+        <di:waypoint x="925" y="240" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f_revisao_ok_di" bpmnElement="f_revisao_ok">
+        <di:waypoint x="975" y="240" />
+        <di:waypoint x="1080" y="240" />
+        <bpmndi:BPMNLabel><dc:Bounds x="984" y="222" width="78" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f_revisao_falha_di" bpmnElement="f_revisao_falha">
+        <di:waypoint x="950" y="215" />
+        <di:waypoint x="950" y="130" />
+        <di:waypoint x="310" y="130" />
+        <di:waypoint x="310" y="200" />
+        <bpmndi:BPMNLabel><dc:Bounds x="560" y="112" width="84" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f_aprovado_di" bpmnElement="f_aprovado">
+        <di:waypoint x="1200" y="240" />
+        <di:waypoint x="1255" y="240" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f_pessoa_ok_di" bpmnElement="f_pessoa_ok">
+        <di:waypoint x="1305" y="240" />
+        <di:waypoint x="1410" y="240" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1316" y="222" width="78" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f_pessoa_nao_di" bpmnElement="f_pessoa_nao">
+        <di:waypoint x="1280" y="265" />
+        <di:waypoint x="1280" y="372" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1286" y="310" width="30" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="f_publicado_di" bpmnElement="f_publicado">
+        <di:waypoint x="1530" y="240" />
+        <di:waypoint x="1590" y="240" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

@@ -1,22 +1,25 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import type { EbbRuntime } from '@ebb/runtime';
+import type { EbbRuntime, JobError } from '@ebb/runtime';
 import type { JobRecord } from '@ebb/store';
 import type { CommandResult } from './commands.js';
 import { CHECK, CROSS } from './output.js';
 
 export interface WorkerOptions {
   type: string;
-  command: string[];
+  /** O processo filho de cada job, ou a função que o executa aqui mesmo. */
+  command: string[] | ((job: JobRecord) => Promise<Outcome>);
+  /** Recebe cada linha na hora, para quem acompanha um laço demorado. */
+  log?: (line: string) => void;
   once?: boolean;
   lease?: number;
   interval?: number;
   count?: number;
 }
 
-interface Outcome {
+export interface Outcome {
   output?: Record<string, unknown>;
-  error?: { message: string; code?: string };
+  error?: JobError;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -137,6 +140,13 @@ export async function runWorker(
 ): Promise<CommandResult> {
   const worker = `${options.type}-${randomUUID().slice(0, 8)}`;
   const lines: string[] = [];
+  const say = (line: string): void => {
+    lines.push(line);
+    options.log?.(line);
+  };
+  const { command } = options;
+  const execute =
+    typeof command === 'function' ? command : (job: JobRecord) => runOnce(command, job);
   let stop = false;
   const onSigint = (): void => {
     stop = true;
@@ -159,21 +169,21 @@ export async function runWorker(
           ...(options.lease === undefined ? {} : { lease: options.lease }),
         });
       } catch (error) {
-        lines.push(`${CROSS} ${errorMessage(error)}`);
+        say(`${CROSS} ${errorMessage(error)}`);
       }
 
       for (const job of jobs) {
         try {
-          const outcome = await runOnce(options.command, job);
+          const outcome = await execute(job);
           if (outcome.error) {
             await runtime.failJob(job.instanceId, job.tokenId, outcome.error, { worker });
-            lines.push(`${CROSS} ${job.tokenId} — ${outcome.error.message}`);
+            say(`${CROSS} ${job.tokenId} — ${outcome.error.message}`);
           } else {
             await runtime.completeJob(job.instanceId, job.tokenId, outcome.output);
-            lines.push(`${CHECK} ${job.tokenId} — ${job.nodeId}`);
+            say(`${CHECK} ${job.tokenId} — ${job.nodeId}`);
           }
         } catch (error) {
-          lines.push(`${CROSS} ${job.tokenId} — ${errorMessage(error)}`);
+          say(`${CROSS} ${job.tokenId} — ${errorMessage(error)}`);
         }
       }
       if (options.once) break;

@@ -151,6 +151,48 @@ describe('frameAt', () => {
   });
 });
 
+describe('agentes no passo', () => {
+  const run = { run: 1, family: 'openai', ms: 1_234, inputTokens: 1_000, outputTokens: 234 };
+  /** O mesmo replay, com um agente respondendo no passo 2 e outro no 3. */
+  function withAgents(): ReplayView {
+    const [first, second, third] = structuredClone(view.steps);
+    if (!first || !second || !third) throw new Error('o replay de teste tem três passos');
+    second.command = {
+      type: 'completeJob',
+      tokenId: 't',
+      output: { ok: true, agent_Diretoria: { ...run, model: 'm', cost: 0.5 } },
+    };
+    second.snapshot.variables = { ok: true, agent_Diretoria: run };
+    third.command = {
+      type: 'completeJob',
+      tokenId: 't',
+      output: { agent_Outro: { ...run, run: 2 } },
+    };
+    return { ...view, steps: [first, second, third] };
+  }
+
+  it('lista as execuções até o passo, com nome, custo e o que não informou preço', () => {
+    expect(frameAt(withAgents(), 1).agents).toEqual([]);
+    expect(frameAt(withAgents(), 1).agentCost).toBeUndefined();
+    expect(frameAt(withAgents(), 3)).toMatchObject({
+      agents: [
+        { model: 'm', detail: '1,2 s · 1.234 tokens · US$ 0,50', current: false },
+        {
+          title: 'Outro, volta 2',
+          model: 'openai',
+          detail: '1,2 s · 1.234 tokens · custo não informado',
+          current: true,
+        },
+      ],
+      agentCost: 'US$ 0,50, fora 1 sem preço',
+    });
+  });
+
+  it('tira o registro da lista de variáveis', () => {
+    expect(frameAt(withAgents(), 2).variables).toEqual([['ok', 'true']]);
+  });
+});
+
 describe('listRows', () => {
   it('id curto e origem da bifurcação', () => {
     const base: InstanceRecord = {
