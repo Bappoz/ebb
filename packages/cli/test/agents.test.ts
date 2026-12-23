@@ -138,7 +138,7 @@ describe('ebb agents run', () => {
     await step();
     const { steps } = await runtime.replay(id);
     expect(steps.at(-1)?.snapshot.variables).toMatchObject({ revisaoOk: false });
-    const forked = await runtime.fork(id, 3);
+    const forked = await runtime.fork(id, 4);
     expect(forked.tasks).toMatchObject([{ nodeId: 'Revisar' }]);
     expect(forked.snapshot.variables).toMatchObject({ agent_Implementar: { run: 1 } });
   });
@@ -238,7 +238,7 @@ describe('limite de voltas, contado no journal', () => {
     const { runtime, id, step, calls } = await begin(xml);
     for (let i = 0; i < 5; i += 1) await step();
     expect(calls()).toBe(2);
-    expect((await runtime.inspect(id)).incidents[0]?.message).toContain('já rodou 1');
+    expect((await runtime.inspect(id)).incidents[0]?.message).toContain('limite de voltas');
   });
 
   it('cópias em paralelo não passam do limite, nem com dois workers ao mesmo tempo', async () => {
@@ -249,6 +249,57 @@ describe('limite de voltas, contado no journal', () => {
     await step('ok', () => step());
     await step();
     expect(calls()).toBe(1);
+  });
+
+  it('dois workers ao mesmo tempo recebem voltas diferentes', async () => {
+    const copies =
+      '<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>2</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>';
+    const xml = bpmnOf(task('A', 'maxRuns="2"', '', copies), [['S', 'A']]);
+    const { store, runtime } = await begin(xml);
+    const runs: (number | undefined)[] = [];
+    const worker = () =>
+      runAgents(store, runtime, {
+        once: true,
+        runner: () => (request) => {
+          runs.push(request.run);
+          return Promise.resolve({ value: 'ok' });
+        },
+      });
+    await Promise.all([worker(), worker()]);
+    expect(runs.sort()).toEqual([1, 2]);
+  });
+
+  it('cada retry autoriza uma volta, também nas cópias seguintes', async () => {
+    const copies =
+      '<bpmn:multiInstanceLoopCharacteristics isSequential="true"><bpmn:loopCardinality>3</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>';
+    const { runtime, id, step, calls } = await begin(
+      bpmnOf(task('A', 'maxRuns="1"', '', copies), [['S', 'A']]),
+    );
+    await step();
+    for (const expected of [2, 3]) {
+      await step();
+      const [incident] = (await runtime.inspect(id)).incidents;
+      await runtime.apply(id, { type: 'retryTask', tokenId: incident!.tokenId });
+      await step();
+      expect(calls()).toBe(expected);
+    }
+    expect((await runtime.inspect(id)).snapshot.status).toBe('completed');
+  });
+
+  it('execução cortada por um prazo conta como volta e aparece sem fim', async () => {
+    const timer = `<bpmn:boundaryEvent id="Prazo" attachedToRef="A"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>`;
+    const { store, runtime, id, step, calls } = await begin(
+      bpmnOf(task('A', 'maxRuns="1"') + timer, [
+        ['S', 'A'],
+        ['Prazo', 'A'],
+      ]),
+    );
+    await step('ok', () => runtime.apply(id, { type: 'tick' }, Date.now() + 5_000));
+    await step();
+    expect(calls()).toBe(1);
+    const { output } = await listRuns(store, id);
+    expect(output).toContain('sem fim');
+    expect(output).toContain('fora 1 execução(ões)');
   });
 
   it('tentativa que falhou conta como volta e entra no custo', async () => {

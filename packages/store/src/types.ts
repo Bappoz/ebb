@@ -155,8 +155,22 @@ export interface CreateInstanceInput {
   jobs: JobProjection[];
 }
 
+/** Outro comando entrou na instância depois da leitura em que este se baseou. */
+export class ConflictError extends Error {
+  constructor(readonly instanceId: string) {
+    super(`A instância ${instanceId} recebeu outro comando ao mesmo tempo.`);
+    this.name = 'ConflictError';
+  }
+}
+
 export interface AppendInput {
   instanceId: string;
+  /**
+   * O `seq` do estado de que este comando partiu. Se a instância já andou, a
+   * escrita é recusada com `ConflictError`: o estado novo apagaria o que o
+   * outro comando fez.
+   */
+  after: number;
   status: InstanceStatus;
   command: CommandInput;
   state: EngineStateInput;

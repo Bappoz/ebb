@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checksumOf } from '../src/checksum.js';
 import { toInstance, toJournalEntry } from '../src/instances.js';
 import { SqliteStore } from '../src/sqlite.js';
+import { ConflictError } from '../src/types.js';
 import type { EngineStateInput } from '../src/types.js';
 
 const XML = '<definitions><process id="Pedido" /></definitions>';
@@ -58,6 +59,7 @@ describe('escrita de instância', () => {
 
     const after = await store.append({
       instanceId: 'i1',
+      after: 1,
       status: 'completed',
       command: { type: 'completeTask', payload: { tokenId: 't1' }, at: 1_700_000_001_000 },
       state: { engineVersion: 10, json: '{"version":10,"steps":2}' },
@@ -97,6 +99,7 @@ describe('escrita de instância', () => {
     await expect(
       store.append({
         instanceId: 'i1',
+        after: 1,
         status: 'completed',
         command: { type: 'completeTask', payload: { tokenId: 't1' }, at: 1_700_000_001_000 },
         state: { engineVersion: 10, json: '{"version":10,"steps":2}' },
@@ -152,11 +155,29 @@ describe('leituras e escritas sem a instância', () => {
     store.close();
   });
 
+  it('append recusa um comando que partiu de um estado velho', async () => {
+    const store = await seeded(new SqliteStore({ path: ':memory:' }));
+    await store.createInstance(creation());
+    const input = {
+      instanceId: 'i1',
+      after: 1,
+      status: 'waiting' as const,
+      command: { type: 'tick', payload: {}, at: 1 },
+      state: { engineVersion: 10, json: '{}' },
+      jobs: [],
+    };
+    await store.append(input);
+    await expect(store.append(input)).rejects.toThrow(ConflictError);
+    expect(await store.journal('i1')).toHaveLength(2);
+    store.close();
+  });
+
   it('append rejeita uma instância inexistente', async () => {
     const store = await seeded(new SqliteStore({ path: ':memory:' }));
     await expect(
       store.append({
         instanceId: 'fantasma',
+        after: 1,
         status: 'completed',
         command: { type: 'completeTask', payload: {}, at: 1 },
         state: { engineVersion: 1, json: '{}' },
@@ -210,6 +231,7 @@ describe('consulta de instância', () => {
     await store.createInstance(creation());
     await store.append({
       instanceId: 'i1',
+      after: 1,
       status: 'completed',
       command: { type: 'completeTask', payload: { tokenId: 't1' }, at: 1_700_000_001_000 },
       state: { engineVersion: 10, json: '{}' },
@@ -233,6 +255,7 @@ describe('bifurcação', () => {
     for (const tokenId of ['t1', 't2']) {
       await store.append({
         instanceId: 'orig',
+        after: tokenId === 't1' ? 1 : 2,
         status: 'waiting',
         command: { type: 'completeTask', payload: { tokenId }, at: 1_700_000_000_500 },
         state: { engineVersion: 10, json: '{"version":10}' },

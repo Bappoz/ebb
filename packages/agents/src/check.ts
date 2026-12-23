@@ -1,5 +1,5 @@
 import type { FlowNode, ProcessModel } from '@bpmn-flow/core';
-import { Routes } from './routes.js';
+import { maySkip, Routes } from './routes.js';
 import { AGENT_JOB, readProcess, type AgentSpec } from './spec.js';
 
 export type AgentRule =
@@ -126,10 +126,10 @@ function repeatedNodes(
 
 /**
  * Só tarefa de usuário espera alguém: o motor atravessa `manualTask` sozinho.
- * Uma que se repete pode ter zero repetições, e aí também ninguém é ouvido.
+ * Uma que pode se repetir zero vezes também não garante que alguém foi ouvido.
  */
 function isHuman(node: FlowNode): boolean {
-  return node.kind === 'userTask' && node.loop === undefined;
+  return node.kind === 'userTask' && !maySkip(node.loop);
 }
 
 /**

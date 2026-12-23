@@ -102,6 +102,34 @@ describe('checkAgents', () => {
       expect(await check('S>U U>B B>E U2>B', publish, timer('U2'))).toEqual([]);
       expect(await check('S>U U>B B>E', publish, timer('E'))).toEqual([]);
     });
+    const sub = (inner: string, tail: string): string => `<bpmn:definitions
+      xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="z" xmlns:ebb="e" id="D" targetNamespace="t">
+      <bpmn:process id="P" isExecutable="true"><bpmn:startEvent id="S" /><bpmn:userTask id="U1" /><bpmn:subProcess id="Sub">${inner}</bpmn:subProcess>
+      <bpmn:serviceTask id="B"><bpmn:extensionElements>${external}</bpmn:extensionElements></bpmn:serviceTask>${tail}
+      <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="U1" /><bpmn:sequenceFlow id="f2" sourceRef="U1" targetRef="Sub" />
+      <bpmn:sequenceFlow id="f3" sourceRef="Sub" targetRef="B" /></bpmn:process></bpmn:definitions>`;
+    const edit = `<bpmn:serviceTask id="A"><bpmn:extensionElements>${agent('maxRuns="2"')}</bpmn:extensionElements></bpmn:serviceTask>`;
+    const approve =
+      '<bpmn:userTask id="U2" /><bpmn:sequenceFlow id="g" sourceRef="A" targetRef="U2" />';
+    it('recusa prazo do subprocesso que corta a aprovação de dentro', async () => {
+      const timer = `<bpmn:boundaryEvent id="Prazo" attachedToRef="Sub"><bpmn:timerEventDefinition /></bpmn:boundaryEvent>
+        <bpmn:sequenceFlow id="fp" sourceRef="Prazo" targetRef="B" />`;
+      expect(checkAgents(await load(sub(edit + approve, '')))).toEqual([]);
+      expect(checkAgents(await load(sub(edit + approve, timer)))).toMatchObject([
+        { rule: 'human-gate', path: ['A', 'Prazo', 'B'] },
+      ]);
+    });
+    it('recusa aprovação dentro de um subprocesso que pode rodar zero vezes', async () => {
+      const times = (n: string): string =>
+        sub(
+          `<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>${n}</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics><bpmn:userTask id="U2" />`,
+          '',
+        ).replace('sourceRef="S" targetRef="U1"', 'sourceRef="S" targetRef="Sub"');
+      expect(checkAgents(await load(times('n')))).toMatchObject([
+        { rule: 'human-gate', path: ['S', 'Sub', 'B'] },
+      ]);
+      expect(checkAgents(await load(times('2')))).toEqual([]);
+    });
     it('recusa aprovação que pode se repetir zero vezes', async () => {
       const xml = bpmn('S>U U>B B>E', publish).replace(
         '<bpmn:userTask id="U" name="U">',

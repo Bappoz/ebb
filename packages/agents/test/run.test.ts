@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AgentFailure,
+  countRuns,
   outputSchema,
   readOutput,
   readProcess,
@@ -96,23 +97,22 @@ describe('runAgent', () => {
     expect(JSON.parse(JSON.stringify(outcome))).toEqual(outcome);
   });
 
-  it('para no limite sem chamar o modelo, e uma pessoa pode autorizar mais uma', async () => {
+  it('no limite não chama o modelo', async () => {
     const never = () => {
       throw new Error('não era para chamar');
     };
-    const refused = await runAgent(await reviewer(), variables, never, { previous: 4 });
-    expect('error' in refused && refused.error.message).toContain('já rodou 4');
-    const again = await runAgent(await reviewer(), variables, () => Promise.resolve(reply), {
-      previous: 4,
-      allowed: 1,
+    const refused = await runAgent(await reviewer(), variables, never, {
+      begin: () => Promise.resolve(undefined),
     });
-    expect('run' in again && again.run.run).toBe(5);
+    expect('error' in refused && refused.error.message).toContain('limite de voltas');
+    expect('error' in refused && refused.error.message).toContain('(4)');
   });
 
-  it('sem maxRuns, uma volta é o limite que o pior caso promete', async () => {
-    const { maxRuns: _maxRuns, ...spec } = await reviewer();
-    const outcome = await runAgent(spec, variables, () => Promise.resolve(reply), { previous: 1 });
-    expect('error' in outcome && outcome.error.message).toContain('já rodou 1');
+  it('não registra começo quando o prompt não fecha', async () => {
+    let began = 0;
+    const begin = () => Promise.resolve((began += 1));
+    await runAgent(await reviewer(), {}, () => Promise.resolve(reply), { begin });
+    expect(began).toBe(0);
   });
 
   it('registra o que gastou quando a resposta não serve', async () => {
@@ -124,11 +124,26 @@ describe('runAgent', () => {
     ]);
   });
 
-  it('não conta tentativa em que o modelo nem foi chamado', async () => {
+  it('conta começos, devolve o que não gastou e soma o que uma pessoa autorizou', async () => {
+    const start = (tokenId: string) => ({
+      type: 'startJob',
+      payload: { nodeId: 'Revisar', tokenId },
+    });
+    const retry = (tokenId: string) => ({ type: 'retryTask', payload: { tokenId } });
     const outcome = await runAgent(await reviewer(), variables, () =>
       Promise.reject(new AgentFailure('não instalado', {}, false)),
     );
-    expect(outcome).toEqual({ error: { message: 'não instalado' } });
+    const missing = { type: 'failJob', payload: { ...outcome } };
+    expect(runsRecorded(missing.payload)).toEqual([]);
+    const count = (...entries: Parameters<typeof countRuns>[0]) =>
+      countRuns(entries, 'Revisar', 't3');
+    expect(count(start('t1'), missing)).toEqual({ runs: 0, allowed: 0 });
+    // Cortada no meio: tem começo e não tem fim, e conta.
+    expect(count(start('t1'), start('t2'))).toEqual({ runs: 2, allowed: 0 });
+    expect(count(start('t1'), retry('t2'), start('t2'), retry('t3'), retry('outro'))).toEqual({
+      runs: 2,
+      allowed: 2,
+    });
   });
 
   it.each([

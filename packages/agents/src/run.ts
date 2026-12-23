@@ -5,6 +5,8 @@ import { AGENT_VARIABLE, type AgentSpec } from './spec.js';
 /** O pedido que chega a um executor, já sem nada do BPMN. */
 export interface AgentRequest {
   prompt: string;
+  /** Qual volta desta atividade é esta, a partir de 1. */
+  run?: number;
   /** `undefined` quando o diagrama não declara saída. */
   schema?: Record<string, unknown>;
   tools: string[];
@@ -50,11 +52,13 @@ export interface AgentRun extends AgentUsage {
   ms: number;
   /** Gastou e não serviu: caiu, passou do tempo ou respondeu fora do combinado. */
   failed?: true;
+  /** Falhou antes de chamar o modelo: não gastou e não conta como volta. */
+  notStarted?: true;
 }
 
 export type AgentOutcome =
   | { output: Record<string, unknown>; run: AgentRun }
-  /** `details` só existe quando o modelo foi chamado, e tem de ir para o journal. */
+  /** `details` leva o registro da tentativa, e tem de ir para o journal. */
   | { error: { message: string; details?: Record<string, unknown> } };
 
 /**
@@ -86,15 +90,51 @@ export function runsIn(variables: unknown): { nodeId: string; run: AgentRun }[] 
   );
 }
 
-/** As execuções que um comando do journal registrou, tenham dado certo ou não. */
-export function runsRecorded(command: { output?: unknown; error?: unknown }): {
+interface Recorded {
   nodeId: string;
   run: AgentRun;
-}[] {
-  const { output, error } = command;
+}
+
+function recorded({ output, error }: { output?: unknown; error?: unknown }): Recorded[] {
   const details =
     typeof error === 'object' && error !== null && 'details' in error ? error.details : undefined;
   return [...runsIn(output), ...runsIn(details)];
+}
+
+/** As execuções que um comando do journal registrou, tenham dado certo ou não. */
+export function runsRecorded(command: { output?: unknown; error?: unknown }): Recorded[] {
+  return recorded(command).filter(({ run }) => !run.notStarted);
+}
+
+/** Uma entrada do journal, só com o que a contagem lê. */
+interface Entry {
+  type: string;
+  payload: Record<string, unknown>;
+}
+
+/**
+ * Quantas voltas uma atividade já deu e quantas a mais uma pessoa autorizou
+ * com `ebb retry`.
+ *
+ * Conta os começos, não os fins: uma execução cortada por um prazo, ou pela
+ * queda da máquina, não tem fim e gastou do mesmo jeito.
+ */
+export function countRuns(
+  entries: Entry[],
+  nodeId: string,
+  tokenId: string,
+): { runs: number; allowed: number } {
+  const started = entries.filter(
+    ({ type, payload }) => type === 'startJob' && payload.nodeId === nodeId,
+  );
+  const tokens = new Set([tokenId, ...started.map(({ payload }) => payload.tokenId)]);
+  const unspent = entries
+    .flatMap(({ payload }) => recorded(payload))
+    .filter((each) => each.nodeId === nodeId && each.run.notStarted);
+  const allowed = entries.filter(
+    ({ type, payload }) => type === 'retryTask' && tokens.has(payload.tokenId),
+  );
+  return { runs: started.length - unspent.length, allowed: allowed.length };
 }
 
 export function familyOf(spec: AgentSpec): string {
@@ -103,14 +143,16 @@ export function familyOf(spec: AgentSpec): string {
 
 export interface RunOptions {
   /**
-   * Quantas vezes a atividade já rodou nesta instância, contando as que
-   * falharam. Vem do journal: uma variável pode ser apagada, ou lida antes de
-   * outra cópia da atividade terminar.
+   * Chamado logo antes do modelo: registra o começo e devolve o número da
+   * volta, ou `undefined` quando o limite acabou.
    */
-  previous?: number;
-  /** Voltas além do limite que uma pessoa autorizou. */
-  allowed?: number;
+  begin?: () => Promise<number | undefined>;
   now?: () => number;
+}
+
+/** Sem `maxRuns`, uma volta: é o que `worstCaseCost` promete. */
+export function runLimit(spec: AgentSpec): number {
+  return spec.maxRuns ?? 1;
 }
 
 /**
@@ -118,29 +160,27 @@ export interface RunOptions {
  *
  * Tudo o que decide o resto do processo volta em `output`, e portanto no
  * journal: rebobinar ou bifurcar a instância lê a resposta gravada e não chama
- * modelo nenhum. Sem `maxRuns` o limite é uma volta, que é o que
- * `worstCaseCost` promete.
+ * modelo nenhum.
  */
 export async function runAgent(
   spec: AgentSpec,
   variables: Record<string, unknown>,
   runner: AgentRunner,
-  { previous = 0, allowed = 0, now = Date.now }: RunOptions = {},
+  { begin = () => Promise.resolve(1), now = Date.now }: RunOptions = {},
 ): Promise<AgentOutcome> {
-  const run = previous + 1;
-  if (run > (spec.maxRuns ?? 1) + allowed) {
-    return {
-      error: {
-        message: `"${spec.name}" já rodou ${previous} vez(es), o limite do diagrama. Alguém precisa decidir: ebb retry autoriza mais uma.`,
-      },
-    };
-  }
-
   let prompt: string;
   try {
     prompt = renderPrompt(spec.prompt, variables);
   } catch (error) {
     return { error: { message: messageOf(error) } };
+  }
+  const run = await begin();
+  if (run === undefined) {
+    return {
+      error: {
+        message: `"${spec.name}" chegou ao limite de voltas do diagrama (${runLimit(spec)}). Alguém precisa decidir: ebb retry autoriza mais uma.`,
+      },
+    };
   }
 
   const startedAt = now();
@@ -154,6 +194,7 @@ export async function runAgent(
   try {
     const { value, ...used } = await runner({
       prompt,
+      run,
       tools: spec.tools,
       ...(spec.outputs.length > 0 ? { schema: outputSchema(spec.outputs) } : {}),
       ...(spec.model ? { model: spec.model } : {}),
@@ -165,13 +206,15 @@ export async function runAgent(
     const done = record(usage);
     return { output: { ...output, [agentVariable(spec.nodeId)]: done }, run: done };
   } catch (error) {
-    const message = messageOf(error);
-    if (error instanceof AgentFailure) {
-      if (!error.started) return { error: { message } };
-      usage = error.usage;
-    }
-    const failed: AgentRun = { ...record(usage), failed: true };
-    return { error: { message, details: { [agentVariable(spec.nodeId)]: failed } } };
+    const known = error instanceof AgentFailure;
+    const failed: AgentRun = {
+      ...record(known ? error.usage : usage),
+      failed: true,
+      ...(known && !error.started ? { notStarted: true } : {}),
+    };
+    return {
+      error: { message: messageOf(error), details: { [agentVariable(spec.nodeId)]: failed } },
+    };
   }
 }
 

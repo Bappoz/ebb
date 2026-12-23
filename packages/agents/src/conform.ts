@@ -277,7 +277,8 @@ function passing(net: Net, marking: Marking, place: string, node: FlowNode): Mar
       const arrived = flows(node.incoming).filter((flow) => marking.includes(flow));
       const upstream = net.upstream.get(node.id);
       const coming = marking.some(
-        (other) => !arrived.includes(other) && upstream?.has(nodeAt(net, other)),
+        (other) =>
+          !arrived.includes(other) && upstream?.has(nodeAt(net, other)) && !isParked(net, other),
       );
       if (coming) return [];
       return subsets(node.outgoing).map((some) => move(marking, arrived, flows(some)));
@@ -292,6 +293,13 @@ function nodeAt(net: Net, place: string): string {
   return place.startsWith('in:')
     ? place.slice('in:'.length)
     : (net.target.get(place.slice('flow:'.length)) ?? '');
+}
+
+/** Parado noutra junção inclusiva. O motor não espera por esses: duas junções se travariam. */
+function isParked(net: Net, place: string): boolean {
+  const node = place.startsWith('flow:') ? net.nodes.get(nodeAt(net, place)) : undefined;
+  if (node?.kind !== 'inclusiveGateway' && node?.kind !== 'complexGateway') return false;
+  return node.incoming.length > 1;
 }
 
 /** As atividades observadas que poderiam acontecer agora. */

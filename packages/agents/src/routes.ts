@@ -1,4 +1,11 @@
-import type { FlowNode, ProcessModel } from '@bpmn-flow/core';
+import type { FlowNode, LoopCharacteristics, ProcessModel } from '@bpmn-flow/core';
+
+/** Com zero itens, ou a condição já falsa, o motor pula a atividade inteira. */
+export function maySkip(loop: LoopCharacteristics | undefined): boolean {
+  if (!loop) return false;
+  if (loop.kind === 'standard') return loop.testBefore === true;
+  return !(Number(loop.cardinality) >= 1);
+}
 
 /**
  * O processo como grafo simples de "depois de X pode vir Y".
@@ -14,28 +21,34 @@ export class Routes {
   readonly starts: string[];
 
   constructor(process: ProcessModel) {
-    this.starts = this.add(process, []);
+    this.starts = this.add(process, [], []);
   }
 
-  /** Acrescenta um escopo e devolve os nós por onde ele começa. */
-  private add(process: ProcessModel, exits: string[]): string[] {
+  /**
+   * Acrescenta um escopo e devolve os nós por onde ele começa. `around` são os
+   * eventos de borda dos subprocessos em volta: podem disparar a qualquer
+   * momento, com o de dentro pela metade.
+   */
+  private add(process: ProcessModel, exits: string[], around: string[]): string[] {
     const target = new Map(process.sequenceFlows.map((flow) => [flow.id, flow.targetRef]));
     for (const node of process.flowNodes) this.nodes.set(node.id, node);
+    const boundaries = new Map<string, string[]>();
+    for (const node of process.flowNodes) {
+      if (node.kind !== 'boundaryEvent' || !node.attachedToRef) continue;
+      boundaries.set(node.attachedToRef, [...(boundaries.get(node.attachedToRef) ?? []), node.id]);
+    }
     for (const node of process.flowNodes) {
       const after = node.outgoing.flatMap((id) => target.get(id) ?? []);
       const following = after.length > 0 ? after : exits;
+      const escapes = [...(boundaries.get(node.id) ?? []), ...around];
+      this.escapes.set(node.id, escapes);
       if (node.process && node.process.flowNodes.length > 0) {
-        this.link(node.id, this.add(node.process, following));
+        this.link(node.id, this.add(node.process, following, escapes));
+        if (maySkip(node.loop)) this.link(node.id, following);
       } else {
         this.link(node.id, following);
       }
-      if (node.kind === 'boundaryEvent' && node.attachedToRef) {
-        this.link(node.attachedToRef, [node.id]);
-        this.escapes.set(node.attachedToRef, [
-          ...(this.escapes.get(node.attachedToRef) ?? []),
-          node.id,
-        ]);
-      }
+      this.link(node.id, escapes);
     }
     return process.flowNodes
       .filter((node) => node.incoming.length === 0 && node.kind !== 'boundaryEvent')

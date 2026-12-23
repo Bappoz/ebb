@@ -16,7 +16,16 @@ export { readSession } from './session.js';
 export type { Session, SessionEvent } from './session.js';
 export { MissingVariableError, renderPrompt } from './prompt.js';
 export { outputSchema, readOutput } from './output.js';
-export { AgentFailure, agentVariable, familyOf, runAgent, runsIn, runsRecorded } from './run.js';
+export {
+  AgentFailure,
+  agentVariable,
+  countRuns,
+  familyOf,
+  runAgent,
+  runLimit,
+  runsIn,
+  runsRecorded,
+} from './run.js';
 export type {
   AgentOutcome,
   AgentReply,

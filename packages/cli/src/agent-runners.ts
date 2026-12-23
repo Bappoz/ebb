@@ -227,19 +227,18 @@ export function runnerFor(spec: AgentSpec): AgentRunner {
  * Respostas prontas, por atividade e na ordem das voltas: para ensaiar um
  * diagrama sem gastar nada. A última resposta se repete.
  */
-export function simulatedRunner(
-  script: Record<string, unknown>,
-): (spec: AgentSpec, run: number) => AgentRunner {
-  return (spec, run) => () => {
-    const replies = script[spec.nodeId];
-    if (!Array.isArray(replies) || replies.length === 0) {
-      return Promise.reject(
-        new AgentFailure(`A simulação não tem resposta para "${spec.nodeId}".`, {}, false),
-      );
-    }
-    return Promise.resolve({
-      value: replies[Math.min(run, replies.length) - 1] as unknown,
-      model: 'simulado',
-    });
-  };
+export function simulatedRunner(script: Record<string, unknown>): (spec: AgentSpec) => AgentRunner {
+  return (spec) =>
+    ({ run = 1 }) => {
+      const replies = script[spec.nodeId];
+      if (!Array.isArray(replies) || replies.length === 0) {
+        return Promise.reject(
+          new AgentFailure(`A simulação não tem resposta para "${spec.nodeId}".`, {}, false),
+        );
+      }
+      return Promise.resolve({
+        value: replies[Math.min(run, replies.length) - 1] as unknown,
+        model: 'simulado',
+      });
+    };
 }

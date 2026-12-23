@@ -48,6 +48,8 @@ export type InstanceCommand =
   | { type: 'completeTask'; tokenId: string; output?: Record<string, unknown> }
   | { type: 'signal'; name: string; output?: Record<string, unknown> }
   | { type: 'tick' }
+  /** Um worker avisa que vai começar. Não muda a instância: deixa o rastro antes do efeito. */
+  | { type: 'startJob'; tokenId: string; nodeId: string }
   | { type: 'completeJob'; tokenId: string; output?: Record<string, unknown> }
   | { type: 'failJob'; tokenId: string; error: JobError }
   | { type: 'retryTask'; tokenId: string }
@@ -71,6 +73,11 @@ export function applyCommand(
       // Sem argumento de propósito: o relógio do motor já está congelado no
       // instante que o journal gravou.
       return engine.tick();
+    case 'startJob':
+      if (!engine.tasks({ reason: 'job' }).some((task) => task.tokenId === command.tokenId)) {
+        return Promise.reject(new Error(`Nenhum job espera no token ${command.tokenId}.`));
+      }
+      return Promise.resolve(engine.snapshot());
     case 'completeJob':
       return engine.completeTask(command.tokenId, command.output);
     case 'failJob':
@@ -190,6 +197,8 @@ export function commandFromEntry(
       return { type };
     case 'retryTask':
       return { type, tokenId: text('tokenId') };
+    case 'startJob':
+      return { type, tokenId: text('tokenId'), nodeId: text('nodeId') };
     case 'failJob': {
       const error = object('error');
       if (!error || typeof error.message !== 'string') {

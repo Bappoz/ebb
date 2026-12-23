@@ -63,7 +63,7 @@ async function seeded(
 
 /** `append` que preenche tudo, exceto o que o chamador quer variar. */
 function appendOf(overrides: Partial<AppendInput> & { instanceId: string }): AppendInput {
-  return { status: 'waiting', command: CMD, state: STATE, jobs: [], ...overrides };
+  return { after: 1, status: 'waiting', command: CMD, state: STATE, jobs: [], ...overrides };
 }
 
 describe('jobs', () => {
@@ -116,7 +116,7 @@ describe('jobs', () => {
     const [unchanged] = await timed.listJobs();
 
     clock += 60_000;
-    await timed.append(appendOf({ instanceId: 'i1', jobs: [projection('t1', 1)] }));
+    await timed.append(appendOf({ instanceId: 'i1', after: 2, jobs: [projection('t1', 1)] }));
     const [changed] = await timed.listJobs();
     timed.close();
 

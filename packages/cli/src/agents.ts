@@ -3,9 +3,11 @@ import {
   AGENT_JOB,
   checkAgents,
   conform,
+  countRuns,
   readProcess,
   readSession,
   runAgent,
+  runLimit,
   runsRecorded,
   worstCaseCost,
   type AgentRunner,
@@ -13,7 +15,7 @@ import {
   type ConformOptions,
 } from '@ebb/agents';
 import type { EbbRuntime } from '@ebb/runtime';
-import type { JobRecord, Store } from '@ebb/store';
+import { ConflictError, type JobRecord, type Store } from '@ebb/store';
 import { DEFAULT_TIMEOUT_SECONDS } from './agent-runners.js';
 import { agentIssueLines, type CommandResult } from './commands.js';
 import { withInstance } from './instances.js';
@@ -54,8 +56,8 @@ export async function checkDiagram(xml: string): Promise<CommandResult> {
 }
 
 export interface RunAgentsOptions {
-  /** Quem executa cada agente. `run` é o número da volta, a partir de 1. */
-  runner: (spec: AgentSpec, run: number) => AgentRunner;
+  /** Quem executa cada agente. */
+  runner: (spec: AgentSpec) => AgentRunner;
   once?: boolean;
   interval?: number;
   log?: (line: string) => void;
@@ -78,13 +80,9 @@ export async function runAgents(
     if (!spec) return { error: { message: `"${job.nodeId}" não tem ebb:agent no diagrama.` } };
     const seconds = Math.min(spec.timeout ?? DEFAULT_TIMEOUT_SECONDS, LEASE_SECONDS - 60);
     options.log?.(`… ${job.tokenId} — ${spec.name}`);
-    const { previous, allowed } = await countRuns(store, job);
-    return runAgent(
-      { ...spec, timeout: seconds },
-      job.variables,
-      options.runner(spec, previous + 1),
-      { previous, allowed },
-    );
+    return runAgent({ ...spec, timeout: seconds }, job.variables, options.runner(spec), {
+      begin: () => begin(store, runtime, spec, job),
+    });
   };
   return runWorker(runtime, {
     type: AGENT_JOB,
@@ -99,32 +97,28 @@ export async function runAgents(
 const LEASE_SECONDS = 2 * 60 * 60;
 
 /**
- * Quantas voltas a atividade já deu, contando as que falharam, e quantas a
- * mais uma pessoa autorizou com `ebb retry`.
+ * Registra o começo da volta e devolve o seu número, ou `undefined` no limite.
  *
- * Cópias da atividade que outro worker executa agora contam como dadas. A
- * trava vem antes desta contagem, então de duas simultâneas ao menos uma vê a
- * outra: no pior caso as duas param no limite, nunca passam dele.
+ * Contar e registrar são um passo só: se outro worker gravou entre a leitura e
+ * a escrita, a escrita é recusada e a conta recomeça.
  */
-async function countRuns(
+async function begin(
   store: Store,
+  runtime: EbbRuntime,
+  spec: AgentSpec,
   job: JobRecord,
-): Promise<{ previous: number; allowed: number }> {
-  const running = (await store.listJobs({ type: job.type, instanceId: job.instanceId })).filter(
-    (other) =>
-      other.nodeId === job.nodeId &&
-      other.tokenId !== job.tokenId &&
-      other.state === 'locked' &&
-      (other.lockedUntil ?? 0) > Date.now(),
-  );
-  const journal = await store.journal(job.instanceId);
-  const recorded = journal
-    .flatMap(({ payload }) => runsRecorded(payload))
-    .filter(({ nodeId }) => nodeId === job.nodeId);
-  const allowed = journal.filter(
-    ({ type, payload }) => type === 'retryTask' && payload.tokenId === job.tokenId,
-  );
-  return { previous: recorded.length + running.length, allowed: allowed.length };
+): Promise<number | undefined> {
+  for (;;) {
+    const journal = await store.journal(job.instanceId);
+    const { runs, allowed } = countRuns(journal, job.nodeId, job.tokenId);
+    if (runs >= runLimit(spec) + allowed) return undefined;
+    try {
+      await runtime.startJob(job.instanceId, job.tokenId, job.nodeId, journal.length);
+      return runs + 1;
+    } catch (error) {
+      if (!(error instanceof ConflictError)) throw error;
+    }
+  }
 }
 
 /** O agente como estava na versão com que a instância nasceu. */
@@ -136,18 +130,34 @@ async function specOf(store: Store, job: JobRecord): Promise<AgentSpec | undefin
   return readProcess(process).agents.get(job.nodeId);
 }
 
+const ENDLESS = 'sem fim';
+
+/** Começou e não terminou: ainda roda, ou foi cortado. Gastou, só não se sabe quanto. */
+function endless({ seq, nodeId }: { seq: number; nodeId: string }): string[] {
+  return [String(seq), nodeId, ENDLESS, '', '', '', '', 'não informado'];
+}
+
 /** `ebb agents runs <id>` — o que cada agente fez na instância, lido do journal. */
 export async function listRuns(store: Store, prefix: string): Promise<CommandResult> {
   return withInstance(store, prefix, async (instance) => {
     const rows: string[][] = [];
     let cost = 0;
     let silent = 0;
-    for (const entry of await store.journal(instance.id)) {
-      for (const { nodeId, run } of runsRecorded(entry.payload)) {
+    const open = new Map<unknown, { seq: number; nodeId: string }>();
+    for (const { seq, type, payload } of await store.journal(instance.id)) {
+      if (type === 'startJob') {
+        const again = open.get(payload.tokenId);
+        if (again) rows.push(endless(again));
+        open.set(payload.tokenId, { seq, nodeId: String(payload.nodeId) });
+        continue;
+      }
+      if (type !== 'completeJob' && type !== 'failJob') continue;
+      open.delete(payload.tokenId);
+      for (const { nodeId, run } of runsRecorded(payload)) {
         if (run.cost === undefined) silent += 1;
         cost += run.cost ?? 0;
         rows.push([
-          String(entry.seq),
+          String(seq),
           nodeId,
           run.failed ? `${run.run} (falhou)` : String(run.run),
           run.model ?? run.family,
@@ -158,6 +168,8 @@ export async function listRuns(store: Store, prefix: string): Promise<CommandRes
         ]);
       }
     }
+    rows.push(...[...open.values()].map(endless));
+    silent += rows.filter((row) => row[2] === ENDLESS).length;
     if (rows.length === 0) return { output: 'Nenhum agente rodou nesta instância.', exitCode: 0 };
     const total = `Total: ${dollars(cost)}${silent > 0 ? `, fora ${silent} execução(ões) sem preço informado` : ''}`;
     return {

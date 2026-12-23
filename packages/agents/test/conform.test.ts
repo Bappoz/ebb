@@ -111,6 +111,13 @@ describe('conform', () => {
     expect((await run(flows, 'b a c', 'ABC', { repeat: false })).deviations).toEqual([]);
   });
 
+  it('duas junções inclusivas não ficam uma esperando a outra', async () => {
+    const flows = 'S>P1 P1>A P1>B A>I1 B>I2 I1>C I2>G C>X1 G>X2 X1>I2 X2>I1 X1>E1 X2>E2';
+    const result = await run(flows, 'a b c g', 'ABCG', { repeat: false });
+    expect(result.deviations).toEqual([]);
+    expect(result.complete).toBe(true);
+  });
+
   it('junção inclusiva na boca de um laço não espera por si mesma', async () => {
     const result = await run('S>I I>A A>X X>I X>E', 'a a', 'A', { repeat: false });
     expect(result.deviations).toEqual([]);

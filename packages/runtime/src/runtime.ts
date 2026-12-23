@@ -6,6 +6,7 @@ import {
   WorkflowEngine,
 } from '@bpmn-flow/core';
 import type { EngineState, ExecutionSnapshot, IncidentState, PendingTask } from '@bpmn-flow/core';
+import { ConflictError } from '@ebb/store';
 import type { Deployment, InstanceRecord, JobRecord, JournalEntry, Store } from '@ebb/store';
 import {
   applyCommand,
@@ -147,6 +148,39 @@ export class EbbRuntime {
    * explícito é como um `tick` anda até um timer vencer sem esperar.
    */
   async apply(instanceId: string, command: InstanceCommand, at?: number): Promise<CommandResult> {
+    for (;;) {
+      try {
+        return await this.attempt(instanceId, command, at);
+      } catch (error) {
+        // Outro worker gravou no meio: refaz a partir do estado novo. Cada
+        // conflito é um comando alheio que entrou, então isto não gira à toa.
+        if (!(error instanceof ConflictError)) throw error;
+      }
+    }
+  }
+
+  /**
+   * Registra que um worker vai começar um job, antes de qualquer efeito.
+   *
+   * `after` é o último passo que o worker leu. Se a instância andou desde
+   * então, recusa com `ConflictError` em vez de tentar de novo: quem decidiu
+   * começar olhando o journal precisa olhar outra vez.
+   */
+  startJob(
+    instanceId: string,
+    tokenId: string,
+    nodeId: string,
+    after: number,
+  ): Promise<CommandResult> {
+    return this.attempt(instanceId, { type: 'startJob', tokenId, nodeId }, undefined, after);
+  }
+
+  private async attempt(
+    instanceId: string,
+    command: InstanceCommand,
+    at?: number,
+    after?: number,
+  ): Promise<CommandResult> {
     const when = at ?? this.now().getTime();
     const { instance, engine } = await this.hydrate(instanceId, when);
     if (TERMINAL.has(instance.status)) {
@@ -156,6 +190,7 @@ export class EbbRuntime {
 
     const updated = await this.store.append({
       instanceId: instance.id,
+      after: after ?? instance.seq,
       status: snapshot.status,
       command: { type: command.type, payload: payloadOf(command), at: when },
       state: { engineVersion: ENGINE_STATE_VERSION, json: JSON.stringify(engine.getState()) },

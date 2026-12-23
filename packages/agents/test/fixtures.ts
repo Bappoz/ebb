@@ -32,8 +32,8 @@ export function bpmn(flows: string, bodies: Record<string, string> = {}, extra =
     return `<bpmn:${kind} id="${id}" name="${id}">${body}</bpmn:${kind}>`;
   });
   return `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
-    xmlns:zeebe="z" xmlns:ebb="e" id="D" targetNamespace="t">
-    <bpmn:process id="P" isExecutable="true">${nodes.join('')}${pairs
+    xmlns:zeebe="z" xmlns:ebb="e" id="Definicoes" targetNamespace="t">
+    <bpmn:process id="Processo" isExecutable="true">${nodes.join('')}${pairs
       .map(
         ([from, to], i) => `<bpmn:sequenceFlow id="f${i}" sourceRef="${from}" targetRef="${to}" />`,
       )

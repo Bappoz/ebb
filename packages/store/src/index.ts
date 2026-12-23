@@ -1,3 +1,4 @@
+export { ConflictError } from './types.js';
 export { SqliteStore } from './sqlite.js';
 export type { SqliteStoreOptions } from './sqlite.js';
 export { checksumOf } from './checksum.js';
