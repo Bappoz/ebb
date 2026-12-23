@@ -24,6 +24,7 @@ export interface AgentIssue {
 export function checkAgents(process: ProcessModel): AgentIssue[] {
   const { agents, problems } = readProcess(process);
   const routes = new Routes(process);
+  const repeats = repeatedNodes(process);
   const label = (id: string): string => routes.nodes.get(id)?.name ?? id;
   const issues: AgentIssue[] = problems.map(({ nodeId, message }) => ({
     severity: 'error',
@@ -55,6 +56,14 @@ export function checkAgents(process: ProcessModel): AgentIssue[] {
         'bounded-loop',
         `está num laço sem limite (${loop.map(label).join(' → ')}). Declare maxRuns.`,
         loop,
+      );
+    }
+    const repeated = repeats.get(agent.nodeId);
+    if (!loop && repeated && agent.maxRuns === undefined) {
+      error(
+        'bounded-loop',
+        `se repete (${label(repeated)} está marcada para rodar várias vezes) sem limite. Declare maxRuns.`,
+        [repeated],
       );
     }
     if (agent.budget === undefined) {
@@ -101,8 +110,26 @@ function checkReviews(
   }
 }
 
+/** Cada nó que se repete por marcação, sua ou de um subprocesso em volta, e quem traz a marcação. */
+function repeatedNodes(
+  process: ProcessModel,
+  around?: string,
+  found = new Map<string, string>(),
+): Map<string, string> {
+  for (const node of process.flowNodes) {
+    const origin = node.loop ? node.id : around;
+    if (origin) found.set(node.id, origin);
+    if (node.process) repeatedNodes(node.process, origin, found);
+  }
+  return found;
+}
+
+/**
+ * Só tarefa de usuário espera alguém: o motor atravessa `manualTask` sozinho.
+ * Uma que se repete pode ter zero repetições, e aí também ninguém é ouvido.
+ */
 function isHuman(node: FlowNode): boolean {
-  return node.kind === 'userTask' || node.kind === 'manualTask';
+  return node.kind === 'userTask' && node.loop === undefined;
 }
 
 /**
@@ -135,8 +162,9 @@ function checkHumanGate(
 }
 
 /**
- * O máximo que uma instância pode gastar, em dólares. `undefined` quando
- * algum agente não tem teto: a soma do resto seria um número enganoso.
+ * O máximo que uma instância pode gastar sem ninguém autorizar mais, em
+ * dólares. Sem `maxRuns`, quem executa para na primeira volta. `undefined`
+ * quando algum agente não tem teto: a soma do resto seria um número enganoso.
  */
 export function worstCaseCost(process: ProcessModel): number | undefined {
   let total = 0;

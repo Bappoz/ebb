@@ -199,6 +199,82 @@ describe('ebb agents run', () => {
   });
 });
 
+describe('limite de voltas, contado no journal', () => {
+  const bpmnOf = (inner: string, flows: [string, string][]): string =>
+    `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="z" xmlns:ebb="e" id="D" targetNamespace="t">
+      <bpmn:process id="P" isExecutable="true"><bpmn:startEvent id="S" />${inner}${flows
+        .map(
+          ([from, to], i) =>
+            `<bpmn:sequenceFlow id="f${i}" sourceRef="${from}" targetRef="${to}" />`,
+        )
+        .join('')}</bpmn:process></bpmn:definitions>`;
+  const task = (id: string, attributes: string, extra = '', loop = ''): string =>
+    `<bpmn:serviceTask id="${id}"><bpmn:extensionElements><zeebe:taskDefinition type="agent" /><ebb:agent budget="1" ${attributes}><ebb:prompt>x</ebb:prompt>${extra}</ebb:agent></bpmn:extensionElements>${loop}</bpmn:serviceTask>`;
+
+  async function begin(xml: string, retry = 0) {
+    const store = new SqliteStore({ path: ':memory:' });
+    const runtime = new EbbRuntime({ store });
+    await store.deploy({ processKey: 'P', xml, checksum: checksumOf(xml) });
+    const { instance } = await runtime.start('P', { engine: { retry: { attempts: retry } } });
+    let calls = 0;
+    const step = (value: unknown = 'ok', during?: () => Promise<unknown>) =>
+      runAgents(store, runtime, {
+        once: true,
+        runner: () => async () => {
+          calls += 1;
+          await during?.();
+          return { value, cost: 1 };
+        },
+      });
+    return { store, runtime, id: instance.id, step, calls: () => calls };
+  }
+
+  it('dois agentes em laço param no limite', async () => {
+    const xml = bpmnOf(task('A', 'maxRuns="1"') + task('B', 'maxRuns="1"'), [
+      ['S', 'A'],
+      ['A', 'B'],
+      ['B', 'A'],
+    ]);
+    const { runtime, id, step, calls } = await begin(xml);
+    for (let i = 0; i < 5; i += 1) await step();
+    expect(calls()).toBe(2);
+    expect((await runtime.inspect(id)).incidents[0]?.message).toContain('já rodou 1');
+  });
+
+  it('cópias em paralelo não passam do limite, nem com dois workers ao mesmo tempo', async () => {
+    const copies =
+      '<bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>2</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>';
+    const xml = bpmnOf(task('A', 'maxRuns="1"', '', copies), [['S', 'A']]);
+    const { step, calls } = await begin(xml);
+    await step('ok', () => step());
+    await step();
+    expect(calls()).toBe(1);
+  });
+
+  it('tentativa que falhou conta como volta e entra no custo', async () => {
+    const output = '<ebb:output name="ok" type="boolean" />';
+    const { store, runtime, id, step, calls } = await begin(
+      bpmnOf(task('A', 'maxRuns="1"', output), [['S', 'A']]),
+      1,
+    );
+    await step({ ok: 'true' });
+    await step({ ok: true });
+    expect(calls()).toBe(1);
+    const { output: listed } = await listRuns(store, id);
+    expect(listed).toMatch(/1 \(falhou\).*US\$ 1\.00/);
+
+    // Uma pessoa autoriza mais uma, e só mais uma.
+    const [incident] = (await runtime.inspect(id)).incidents;
+    await runtime.apply(id, { type: 'retryTask', tokenId: incident!.tokenId });
+    await step({ ok: true });
+    expect(calls()).toBe(2);
+    expect((await store.readInstance(id))?.status).toBe('completed');
+    expect((await listRuns(store, id)).output).toMatch(/Total: US\$ 2\.00$/);
+    // O journal com os detalhes da falha continua rebobinando.
+    expect((await runtime.replay(id)).steps.at(-1)?.snapshot.status).toBe('completed');
+  });
+});
+
 describe('claude', () => {
   const answer = {
     type: 'result',
@@ -265,6 +341,15 @@ describe('claude', () => {
     await expect(claudeRunner(join(dir, 'nada'))({ prompt: 'x', tools: [] })).rejects.toThrow(
       /Não consegui executar/,
     );
+  });
+});
+
+it('diz quanto custou a execução que o claude interrompeu', async () => {
+  const body = { is_error: true, subtype: 'error_max_budget_usd', total_cost_usd: 0.9 };
+  const bin = await tool(`echo '${JSON.stringify(body)}'`);
+  await expect(claudeRunner(bin)({ prompt: 'x', tools: [] })).rejects.toMatchObject({
+    started: true,
+    usage: { cost: 0.9 },
   });
 });
 

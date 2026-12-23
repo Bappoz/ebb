@@ -222,14 +222,18 @@ Para ensaiar sem gastar: `ebb agents run --simulate examples/entrega-simulada.js
 
 **O desenho é conferido antes de rodar.** O `deploy` recusa um diagrama que:
 
-| Regra                     | O que recusa                                                                                    |
-| ------------------------- | ----------------------------------------------------------------------------------------------- |
-| Revisão independente      | `reviews` apontando para um agente da mesma família de modelo.                                  |
-| Pessoa antes do que sai   | `effect="external"` alcançável sem uma tarefa humana depois do último agente que mexeu em algo. |
-| Laço com limite           | Agente dentro de um laço sem `maxRuns`.                                                         |
-| Nada ignorado em silêncio | Atributo desconhecido, prompt vazio, saída sem tipo. Falta de `budget` é aviso.                 |
+| Regra                     | O que recusa                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Revisão independente      | `reviews` apontando para um agente da mesma família de modelo.                                                                        |
+| Pessoa antes do que sai   | `effect="external"` alcançável sem uma tarefa de usuário depois do último agente que mexeu em algo, inclusive por um prazo que vence. |
+| Laço com limite           | Agente dentro de um laço, ou marcado para se repetir, sem `maxRuns`.                                                                  |
+| Nada ignorado em silêncio | Atributo desconhecido, prompt vazio, saída sem tipo. Falta de `budget` é aviso.                                                       |
 
 O erro mostra o caminho no diagrama que prova o problema.
+
+**O limite de voltas é contado no journal**, somando as tentativas que falharam:
+elas também custam. Sem `maxRuns`, a atividade roda uma vez. No limite a instância
+abre um incidente, e `ebb retry` é uma pessoa autorizando mais uma volta.
 
 **Rebobinar não gasta.** A resposta do agente entra no journal junto com modelo,
 tokens, custo e id da sessão. `show --at`, o console e `fork` leem de lá; só o que
@@ -257,6 +261,8 @@ Limites, para não prometer demais:
   pessoais), e o que `tools` não lista é negado. O `CLAUDE.md` do projeto vale.
 - `budget` é cobrado pelo Claude Code, que confere **depois** de cada chamada: pode
   passar um pouco. O Codex não informa preço nem aceita teto; lá o limite é `timeout`.
+- Se a máquina cai no meio de uma execução, a volta perdida não fica registrada, e o
+  job volta para a fila quando a trava vence.
 - `tools="Bash"` libera qualquer comando. Quem tem Bash pode publicar sem dizer
   `effect="external"`: a regra confere o desenho, não adivinha a intenção.
 - `compare` reconhece ações pelo texto do comando. Um arquivo editado por script não

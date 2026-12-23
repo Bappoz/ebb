@@ -12,6 +12,7 @@ import {
   parseStartEngineOptions,
   payloadOf,
   type InstanceCommand,
+  type JobError,
   type StartEngineOptions,
 } from './commands.js';
 import { InstanceNotFoundError, InstanceTerminatedError } from './errors.js';
@@ -277,7 +278,7 @@ export class EbbRuntime {
   async failJob(
     instanceId: string,
     tokenId: string,
-    error: { message: string; code?: string },
+    error: JobError,
     options?: { worker?: string },
   ): Promise<CommandResult> {
     const result = await this.apply(instanceId, { type: 'failJob', tokenId, error });

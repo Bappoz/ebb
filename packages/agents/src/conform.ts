@@ -58,6 +58,8 @@ interface Net {
   boundary: Map<string, FlowNode[]>;
   starts: FlowNode[];
   observed: ReadonlySet<string>;
+  /** Para cada junção inclusiva, os nós de onde ainda se chega nela. */
+  upstream: Map<string, ReadonlySet<string>>;
 }
 
 /**
@@ -163,10 +165,14 @@ function buildNet(process: ProcessModel, observed: ReadonlySet<string>): Net {
       (node) => node.incoming.length === 0 && node.kind !== 'boundaryEvent',
     ),
     observed,
+    upstream: new Map(),
   };
   for (const node of process.flowNodes) {
     if (node.kind !== 'boundaryEvent' || !node.attachedToRef) continue;
     net.boundary.set(node.attachedToRef, [...(net.boundary.get(node.attachedToRef) ?? []), node]);
+  }
+  for (const node of process.flowNodes) {
+    if (waitsForOthers(node)) net.upstream.set(node.id, upstreamOf(process, node.id));
   }
   for (const id of observed) {
     if (!net.nodes.has(id)) {
@@ -174,6 +180,26 @@ function buildNet(process: ProcessModel, observed: ReadonlySet<string>): Net {
     }
   }
   return net;
+}
+
+/** Com condição de ativação, é o diagrama que diz quando já chegou gente bastante. */
+function waitsForOthers(node: FlowNode): boolean {
+  if (node.incoming.length < 2 || node.activationCondition) return false;
+  return node.kind === 'inclusiveGateway' || node.kind === 'complexGateway';
+}
+
+/** De onde se chega em `id` pelos fluxos, como o motor calcula: sem contar eventos de borda. */
+function upstreamOf(process: ProcessModel, id: string): ReadonlySet<string> {
+  const found = new Set<string>();
+  const queue = [id];
+  for (let to = queue.pop(); to !== undefined; to = queue.pop()) {
+    for (const { sourceRef, targetRef } of process.sequenceFlows) {
+      if (targetRef !== to || sourceRef === id || found.has(sourceRef)) continue;
+      found.add(sourceRef);
+      queue.push(sourceRef);
+    }
+  }
+  return found;
 }
 
 const flows = (ids: string[]): string[] => ids.map((id) => `flow:${id}`);
@@ -248,13 +274,24 @@ function passing(net: Net, marking: Marking, place: string, node: FlowNode): Mar
     }
     case 'inclusiveGateway':
     case 'complexGateway': {
-      // Junta o que já chegou. Quem ainda vem passa depois, por outro ramo da busca.
       const arrived = flows(node.incoming).filter((flow) => marking.includes(flow));
+      const upstream = net.upstream.get(node.id);
+      const coming = marking.some(
+        (other) => !arrived.includes(other) && upstream?.has(nodeAt(net, other)),
+      );
+      if (coming) return [];
       return subsets(node.outgoing).map((some) => move(marking, arrived, flows(some)));
     }
     default:
       return leaving(net, marking, place, node);
   }
+}
+
+/** O nó em que um lugar está, ou para onde o fluxo leva. */
+function nodeAt(net: Net, place: string): string {
+  return place.startsWith('in:')
+    ? place.slice('in:'.length)
+    : (net.target.get(place.slice('flow:'.length)) ?? '');
 }
 
 /** As atividades observadas que poderiam acontecer agora. */

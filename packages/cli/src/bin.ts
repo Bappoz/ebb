@@ -320,8 +320,9 @@ async function main(): Promise<number> {
   }
 }
 
-function missing(value: string | undefined): value is undefined {
-  return value === undefined || value.startsWith('--');
+function missing(value: string | undefined): value is undefined | '' {
+  // Vazio é quase sempre uma variável de ambiente que não existe.
+  return value === undefined || value === '' || value.startsWith('--');
 }
 
 async function agentFiles(argv: string[]): Promise<number> {
@@ -352,10 +353,9 @@ async function agents(argv: string[], store: SqliteStore, runtime: EbbRuntime): 
       const interval = positiveInteger(argv, 'interval');
       if (interval === INVALID)
         return usageError(invalidOption('interval', option(argv, 'interval')));
+      const simulate = argv.some((arg) => arg.split('=')[0] === '--simulate');
       const script = option(argv, 'simulate');
-      if (argv.includes('--simulate') && missing(script)) {
-        return usageError('Informe o arquivo da simulação.');
-      }
+      if (simulate && missing(script)) return usageError('Informe o arquivo da simulação.');
       const runner = script
         ? simulatedRunner(JSON.parse(await readFile(script, 'utf8')) as Record<string, unknown>)
         : runnerFor;

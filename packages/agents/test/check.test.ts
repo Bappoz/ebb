@@ -80,7 +80,59 @@ describe('checkAgents', () => {
     });
   });
 
+  describe('caminhos que parecem ter uma pessoa', () => {
+    const publish = { B: external };
+    it('recusa tarefa manual: o motor passa direto por ela', async () => {
+      const xml = bpmn('S>U U>B B>E', publish).replaceAll('bpmn:userTask', 'bpmn:manualTask');
+      expect(checkAgents(await load(xml))).toMatchObject([
+        { rule: 'human-gate', path: ['S', 'U', 'B'] },
+      ]);
+    });
+    it('recusa aprovação com prazo que, vencido, publica', async () => {
+      const timer = `<bpmn:boundaryEvent id="Prazo" attachedToRef="U"><bpmn:timerEventDefinition /></bpmn:boundaryEvent>
+        <bpmn:sequenceFlow id="fp" sourceRef="Prazo" targetRef="B" />`;
+      expect(await check('S>U U>B B>E', publish, timer)).toMatchObject([
+        { rule: 'human-gate', path: ['S', 'U', 'Prazo', 'B'] },
+      ]);
+    });
+    it('aceita prazo que leva a outra pessoa ou ao fim', async () => {
+      const timer = (to: string): string =>
+        `<bpmn:boundaryEvent id="Prazo" attachedToRef="U"><bpmn:timerEventDefinition /></bpmn:boundaryEvent>
+        <bpmn:sequenceFlow id="fp" sourceRef="Prazo" targetRef="${to}" />`;
+      expect(await check('S>U U>B B>E U2>B', publish, timer('U2'))).toEqual([]);
+      expect(await check('S>U U>B B>E', publish, timer('E'))).toEqual([]);
+    });
+    it('recusa aprovação que pode se repetir zero vezes', async () => {
+      const xml = bpmn('S>U U>B B>E', publish).replace(
+        '<bpmn:userTask id="U" name="U">',
+        '<bpmn:userTask id="U" name="U"><bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>n</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>',
+      );
+      expect(checkAgents(await load(xml))).toMatchObject([{ rule: 'human-gate' }]);
+    });
+  });
+
   describe('laço com limite', () => {
+    const LOOP = '<bpmn:standardLoopCharacteristics loopMaximum="3" />';
+    it('recusa agente marcado para se repetir sem maxRuns', async () => {
+      const xml = (attributes: string): string =>
+        bpmn('S>A A>E', { A: agent(attributes) }).replace(
+          '</bpmn:serviceTask>',
+          `${LOOP}</bpmn:serviceTask>`,
+        );
+      expect(checkAgents(await load(xml('')))).toMatchObject([
+        { rule: 'bounded-loop', nodeId: 'A', path: ['A'] },
+      ]);
+      const limited = await load(xml('maxRuns="3"'));
+      expect(checkAgents(limited)).toEqual([]);
+      expect(worstCaseCost(limited)).toBe(3);
+    });
+    it('recusa agente dentro de um subprocesso que se repete', async () => {
+      const inner = `<bpmn:subProcess id="Sub">${LOOP}<bpmn:serviceTask id="A"><bpmn:extensionElements>${agent()}</bpmn:extensionElements></bpmn:serviceTask></bpmn:subProcess>
+        <bpmn:sequenceFlow id="fs" sourceRef="T" targetRef="Sub" />`;
+      expect(await check('S>T', {}, inner)).toMatchObject([
+        { rule: 'bounded-loop', nodeId: 'A', path: ['Sub'] },
+      ]);
+    });
     it('recusa agente em laço sem maxRuns e mostra a volta', async () => {
       const [issue] = await check('S>A A>X X>A X>E', { A: agent() });
       expect(issue).toMatchObject({ rule: 'bounded-loop', path: ['A', 'X', 'A'] });

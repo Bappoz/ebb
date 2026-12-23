@@ -103,6 +103,20 @@ describe('conform', () => {
     });
   });
 
+  it('junção inclusiva espera quem ainda está a caminho', async () => {
+    const flows = 'S>P1 P1>A P1>B A>I B>I I>C C>E';
+    const early = await run(flows, 'a c b c', 'ABC', { repeat: false });
+    expect(early.deviations).toMatchObject([{ nodeId: 'C', expected: ['B'] }]);
+    expect(early.complete).toBe(true);
+    expect((await run(flows, 'b a c', 'ABC', { repeat: false })).deviations).toEqual([]);
+  });
+
+  it('junção inclusiva na boca de um laço não espera por si mesma', async () => {
+    const result = await run('S>I I>A A>X X>I X>E', 'a a', 'A', { repeat: false });
+    expect(result.deviations).toEqual([]);
+    expect(result.complete).toBe(true);
+  });
+
   it('exige alguma evidência', async () => {
     await expect(run(LINE, 'a', '')).rejects.toThrow(/ebb:evidence/);
   });

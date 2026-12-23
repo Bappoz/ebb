@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AgentFailure,
   outputSchema,
   readOutput,
   readProcess,
   renderPrompt,
   runAgent,
+  runsRecorded,
   type AgentReply,
   type AgentRequest,
   type AgentSpec,
@@ -73,7 +75,7 @@ describe('runAgent', () => {
         clock += 40;
         return Promise.resolve(reply);
       },
-      () => clock,
+      { now: () => clock },
     );
     expect(requests[0]).toMatchObject({ budget: 1, timeout: 600, tools: [] });
     expect(requests[0]?.prompt).toContain('O pedido era: arrumar login.');
@@ -87,7 +89,6 @@ describe('runAgent', () => {
           model: 'm',
           session: 's1',
           cost: 0.25,
-          totalCost: 0.25,
         },
       },
     });
@@ -95,30 +96,39 @@ describe('runAgent', () => {
     expect(JSON.parse(JSON.stringify(outcome))).toEqual(outcome);
   });
 
-  it('soma o custo entre voltas e para no limite sem chamar o modelo', async () => {
-    const spec = await reviewer();
-    let state: Record<string, unknown> = { ...variables };
-    for (let turn = 1; turn <= 4; turn += 1) {
-      const outcome = await runAgent(spec, state, () => Promise.resolve(reply));
-      if (!('output' in outcome)) throw new Error('deveria ter rodado');
-      state = { ...state, ...outcome.output };
-    }
-    expect(state.agent_Revisar).toMatchObject({ run: 4, totalCost: 1 });
-    const outcome = await runAgent(spec, state, () => {
+  it('para no limite sem chamar o modelo, e uma pessoa pode autorizar mais uma', async () => {
+    const never = () => {
       throw new Error('não era para chamar');
+    };
+    const refused = await runAgent(await reviewer(), variables, never, { previous: 4 });
+    expect('error' in refused && refused.error.message).toContain('já rodou 4');
+    const again = await runAgent(await reviewer(), variables, () => Promise.resolve(reply), {
+      previous: 4,
+      allowed: 1,
     });
-    expect('error' in outcome && outcome.error.message).toContain('já rodou 4');
+    expect('run' in again && again.run.run).toBe(5);
   });
 
-  it('não inventa custo quando a ferramenta não informa', async () => {
-    const { cost: _cost, ...silent } = reply;
-    const first = await runAgent(await reviewer(), variables, () => Promise.resolve(silent));
-    if (!('output' in first)) throw new Error('deveria ter rodado');
-    expect(first.run).not.toHaveProperty('totalCost');
-    const second = await runAgent(await reviewer(), { ...variables, ...first.output }, () =>
-      Promise.resolve(reply),
+  it('sem maxRuns, uma volta é o limite que o pior caso promete', async () => {
+    const { maxRuns: _maxRuns, ...spec } = await reviewer();
+    const outcome = await runAgent(spec, variables, () => Promise.resolve(reply), { previous: 1 });
+    expect('error' in outcome && outcome.error.message).toContain('já rodou 1');
+  });
+
+  it('registra o que gastou quando a resposta não serve', async () => {
+    const outcome = await runAgent(await reviewer(), variables, () =>
+      Promise.resolve({ ...reply, value: { revisaoOk: 'true' } }),
     );
-    expect('run' in second && second.run).not.toHaveProperty('totalCost');
+    expect(runsRecorded({ error: 'error' in outcome && outcome.error })).toMatchObject([
+      { nodeId: 'Revisar', run: { run: 1, cost: 0.25, failed: true } },
+    ]);
+  });
+
+  it('não conta tentativa em que o modelo nem foi chamado', async () => {
+    const outcome = await runAgent(await reviewer(), variables, () =>
+      Promise.reject(new AgentFailure('não instalado', {}, false)),
+    );
+    expect(outcome).toEqual({ error: { message: 'não instalado' } });
   });
 
   it.each([

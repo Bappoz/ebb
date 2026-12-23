@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import type { EbbRuntime } from '@ebb/runtime';
+import type { EbbRuntime, JobError } from '@ebb/runtime';
 import type { JobRecord } from '@ebb/store';
 import type { CommandResult } from './commands.js';
 import { CHECK, CROSS } from './output.js';
@@ -19,7 +19,7 @@ export interface WorkerOptions {
 
 export interface Outcome {
   output?: Record<string, unknown>;
-  error?: { message: string; code?: string };
+  error?: JobError;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -3,6 +3,9 @@ import type { ExtensionElement, FlowNode, ProcessModel } from '@bpmn-flow/core';
 /** Tipo de job de toda atividade de agente: um worker só atende todas. */
 export const AGENT_JOB = 'agent';
 
+/** Prefixo das variáveis com o registro das execuções, uma por atividade. */
+export const AGENT_VARIABLE = 'agent_';
+
 /** `external`: o que o agente faz sai do repositório e não dá para desfazer. */
 export type AgentEffect = 'none' | 'external';
 
@@ -175,6 +178,10 @@ function readOutputSpec(extension: ExtensionElement, report: Report): AgentOutpu
   // O nome vira variável de processo, e uma condição só enxerga identificadores.
   if (!/^[A-Za-z_]\w*$/.test(name)) {
     report(`ebb:output com nome inválido: "${name}".`);
+    return [];
+  }
+  if (name.startsWith(AGENT_VARIABLE)) {
+    report(`ebb:output "${name}": nomes com "${AGENT_VARIABLE}" guardam o registro das execuções.`);
     return [];
   }
   if (!OUTPUT_TYPES.has(type)) {

@@ -27,6 +27,15 @@ export interface StartEngineOptions {
   retry: { attempts: number };
 }
 
+/** Por que um job falhou. */
+export interface JobError {
+  message: string;
+  /** Com código é erro de negócio; sem, falha técnica. */
+  code?: string;
+  /** O que o worker quer deixar registrado da tentativa. O motor não vê. */
+  details?: Record<string, unknown>;
+}
+
 /**
  * Tudo que muda uma instância, como dado.
  *
@@ -40,7 +49,7 @@ export type InstanceCommand =
   | { type: 'signal'; name: string; output?: Record<string, unknown> }
   | { type: 'tick' }
   | { type: 'completeJob'; tokenId: string; output?: Record<string, unknown> }
-  | { type: 'failJob'; tokenId: string; error: { message: string; code?: string } }
+  | { type: 'failJob'; tokenId: string; error: JobError }
   | { type: 'retryTask'; tokenId: string }
   | { type: 'resolveIncident'; tokenId: string; output?: Record<string, unknown> };
 
@@ -186,14 +195,18 @@ export function commandFromEntry(
       if (!error || typeof error.message !== 'string') {
         throw new JournalShapeError(seq, 'error.message', 'deveria ser texto');
       }
-      const { code } = error;
+      const { code, details } = error;
       if (code !== undefined && typeof code !== 'string') {
         throw new JournalShapeError(seq, 'error.code', 'deveria ser texto');
       }
       return {
         type,
         tokenId: text('tokenId'),
-        error: { message: error.message, ...(code ? { code } : {}) },
+        error: {
+          message: error.message,
+          ...(code ? { code } : {}),
+          ...(isRecord(details) ? { details } : {}),
+        },
       };
     }
     default:

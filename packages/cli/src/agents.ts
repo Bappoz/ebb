@@ -6,7 +6,7 @@ import {
   readProcess,
   readSession,
   runAgent,
-  runsIn,
+  runsRecorded,
   worstCaseCost,
   type AgentRunner,
   type AgentSpec,
@@ -78,10 +78,13 @@ export async function runAgents(
     if (!spec) return { error: { message: `"${job.nodeId}" não tem ebb:agent no diagrama.` } };
     const seconds = Math.min(spec.timeout ?? DEFAULT_TIMEOUT_SECONDS, LEASE_SECONDS - 60);
     options.log?.(`… ${job.tokenId} — ${spec.name}`);
-    return runAgent({ ...spec, timeout: seconds }, job.variables, (request) => {
-      const previous = runsIn(job.variables).find(({ nodeId }) => nodeId === spec.nodeId);
-      return options.runner(spec, (previous?.run.run ?? 0) + 1)(request);
-    });
+    const { previous, allowed } = await countRuns(store, job);
+    return runAgent(
+      { ...spec, timeout: seconds },
+      job.variables,
+      options.runner(spec, previous + 1),
+      { previous, allowed },
+    );
   };
   return runWorker(runtime, {
     type: AGENT_JOB,
@@ -94,6 +97,35 @@ export async function runAgents(
 }
 
 const LEASE_SECONDS = 2 * 60 * 60;
+
+/**
+ * Quantas voltas a atividade já deu, contando as que falharam, e quantas a
+ * mais uma pessoa autorizou com `ebb retry`.
+ *
+ * Cópias da atividade que outro worker executa agora contam como dadas. A
+ * trava vem antes desta contagem, então de duas simultâneas ao menos uma vê a
+ * outra: no pior caso as duas param no limite, nunca passam dele.
+ */
+async function countRuns(
+  store: Store,
+  job: JobRecord,
+): Promise<{ previous: number; allowed: number }> {
+  const running = (await store.listJobs({ type: job.type, instanceId: job.instanceId })).filter(
+    (other) =>
+      other.nodeId === job.nodeId &&
+      other.tokenId !== job.tokenId &&
+      other.state === 'locked' &&
+      (other.lockedUntil ?? 0) > Date.now(),
+  );
+  const journal = await store.journal(job.instanceId);
+  const recorded = journal
+    .flatMap(({ payload }) => runsRecorded(payload))
+    .filter(({ nodeId }) => nodeId === job.nodeId);
+  const allowed = journal.filter(
+    ({ type, payload }) => type === 'retryTask' && payload.tokenId === job.tokenId,
+  );
+  return { previous: recorded.length + running.length, allowed: allowed.length };
+}
 
 /** O agente como estava na versão com que a instância nasceu. */
 async function specOf(store: Store, job: JobRecord): Promise<AgentSpec | undefined> {
@@ -111,14 +143,13 @@ export async function listRuns(store: Store, prefix: string): Promise<CommandRes
     let cost = 0;
     let silent = 0;
     for (const entry of await store.journal(instance.id)) {
-      if (entry.type !== 'completeJob') continue;
-      for (const { nodeId, run } of runsIn(entry.payload.output)) {
+      for (const { nodeId, run } of runsRecorded(entry.payload)) {
         if (run.cost === undefined) silent += 1;
         cost += run.cost ?? 0;
         rows.push([
           String(entry.seq),
           nodeId,
-          String(run.run),
+          run.failed ? `${run.run} (falhou)` : String(run.run),
           run.model ?? run.family,
           `${(run.ms / 1_000).toFixed(1)} s`,
           run.inputTokens === undefined ? '' : String(run.inputTokens),

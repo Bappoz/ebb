@@ -49,6 +49,11 @@ describe('readProcess', () => {
     ['efeito inventado', agent('effect="talvez"'), /effect="talvez" não existe/],
     ['dois agentes', agent() + agent(), /mais de um ebb:agent/],
     [
+      'saída que apagaria o registro das execuções',
+      agent('', '<ebb:prompt>x</ebb:prompt><ebb:output name="agent_B" />'),
+      'agent_',
+    ],
+    [
       'saída sem nome utilizável',
       agent('', '<ebb:prompt>x</ebb:prompt><ebb:output name="a b" />'),
       /nome inválido: "a b"/,

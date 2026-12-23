@@ -10,6 +10,7 @@ import type { FlowNode, ProcessModel } from '@bpmn-flow/core';
 export class Routes {
   readonly nodes = new Map<string, FlowNode>();
   private readonly next = new Map<string, Set<string>>();
+  private readonly escapes = new Map<string, string[]>();
   readonly starts: string[];
 
   constructor(process: ProcessModel) {
@@ -30,6 +31,10 @@ export class Routes {
       }
       if (node.kind === 'boundaryEvent' && node.attachedToRef) {
         this.link(node.attachedToRef, [node.id]);
+        this.escapes.set(node.attachedToRef, [
+          ...(this.escapes.get(node.attachedToRef) ?? []),
+          node.id,
+        ]);
       }
     }
     return process.flowNodes
@@ -50,6 +55,9 @@ export class Routes {
   /**
    * O caminho mais curto de um dos nós `from` até `to` sem passar por um nó
    * que `blocked` recusa. `from` faz parte do caminho e não é testado.
+   *
+   * De um nó recusado ainda se sai por evento de borda: uma aprovação com
+   * prazo que vence segue em frente sem ninguém ter aprovado.
    */
   path(
     from: string[],
@@ -64,8 +72,6 @@ export class Routes {
         cameFrom.set(`${to}#end`, origin);
         return true;
       }
-      const node = this.nodes.get(id);
-      if (!node || blocked(node)) return false;
       cameFrom.set(id, origin);
       queue.push(id);
       return false;
@@ -85,7 +91,10 @@ export class Routes {
       queue.push(id);
     }
     for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-      for (const following of this.after(id)) if (visit(following, id)) return build();
+      const node = this.nodes.get(id);
+      const stopped = node !== undefined && !from.includes(id) && blocked(node);
+      const following = stopped ? (this.escapes.get(id) ?? []) : this.after(id);
+      for (const next of following) if (visit(next, id)) return build();
     }
     return undefined;
   }

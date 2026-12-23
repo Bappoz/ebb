@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  AgentFailure,
   familyOf,
   type AgentReply,
   type AgentRequest,
@@ -47,7 +48,7 @@ function launch(bin: string, args: string[], request: AgentRequest): Promise<Fin
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
     child.on('error', (error) => {
       clearTimeout(timer);
-      reject(new Error(`Não consegui executar "${bin}": ${error.message}`));
+      reject(new AgentFailure(`Não consegui executar "${bin}": ${error.message}`, {}, false));
     });
     child.on('close', (code) => {
       clearTimeout(timer);
@@ -116,7 +117,8 @@ export function claudeRunner(bin = 'claude'): AgentRunner {
     if (result.is_error === true) {
       const why = typeof result.subtype === 'string' ? result.subtype : 'erro';
       const detail = typeof result.result === 'string' ? `: ${lastLine(result.result)}` : '';
-      throw new Error(`claude parou com ${why}${detail}`);
+      const { value: _value, ...usage } = readClaude(result, request);
+      throw new AgentFailure(`claude parou com ${why}${detail}`, usage);
     }
     return readClaude(result, request);
   };
@@ -178,13 +180,6 @@ export function codexRunner(bin = 'codex'): AgentRunner {
 
 function readCodex(stdout: string, text: string, request: AgentRequest): AgentReply {
   const reply: AgentReply = { value: text };
-  if (request.schema) {
-    try {
-      reply.value = JSON.parse(text) as unknown;
-    } catch {
-      throw new Error(`codex respondeu algo que não é JSON: ${text.slice(0, 200)}`);
-    }
-  }
   if (request.model) reply.model = request.model;
   for (const line of stdout.split('\n')) {
     let event: unknown;
@@ -202,6 +197,14 @@ function readCodex(stdout: string, text: string, request: AgentRequest): AgentRe
       reply.outputTokens = (reply.outputTokens ?? 0) + num(event.usage.output_tokens);
     }
   }
+  if (request.schema) {
+    try {
+      reply.value = JSON.parse(text) as unknown;
+    } catch {
+      const { value: _value, ...usage } = reply;
+      throw new AgentFailure(`codex respondeu algo que não é JSON: ${text.slice(0, 200)}`, usage);
+    }
+  }
   return reply;
 }
 
@@ -212,8 +215,10 @@ export function runnerFor(spec: AgentSpec): AgentRunner {
   if (family === 'openai') return codexRunner();
   return () =>
     Promise.reject(
-      new Error(
+      new AgentFailure(
         `Não sei executar a família "${family}". Conheço anthropic (claude) e openai (codex).`,
+        {},
+        false,
       ),
     );
 }
@@ -228,7 +233,9 @@ export function simulatedRunner(
   return (spec, run) => () => {
     const replies = script[spec.nodeId];
     if (!Array.isArray(replies) || replies.length === 0) {
-      return Promise.reject(new Error(`A simulação não tem resposta para "${spec.nodeId}".`));
+      return Promise.reject(
+        new AgentFailure(`A simulação não tem resposta para "${spec.nodeId}".`, {}, false),
+      );
     }
     return Promise.resolve({
       value: replies[Math.min(run, replies.length) - 1] as unknown,

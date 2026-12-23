@@ -1,5 +1,5 @@
 import type { ExecutionSnapshot } from '@bpmn-flow/core';
-import { agentVariable, runsIn } from '@ebb/agents';
+import { agentVariable, runsIn, runsRecorded } from '@ebb/agents';
 import type { ReplayView } from '@ebb/runtime';
 import type { InstanceRecord } from '@ebb/store';
 
@@ -141,12 +141,12 @@ function agentRuns(
   let cost = 0;
   let silent = 0;
   for (const each of view.steps.slice(0, step)) {
-    if (each.command.type !== 'completeJob') continue;
-    for (const { nodeId, run } of runsIn(each.command.output)) {
+    if (each.command.type !== 'completeJob' && each.command.type !== 'failJob') continue;
+    for (const { nodeId, run } of runsRecorded(each.command)) {
       cost += run.cost ?? 0;
       if (run.cost === undefined) silent += 1;
       agents.push({
-        title: `${names.get(nodeId) ?? nodeId}${run.run > 1 ? `, volta ${run.run}` : ''}`,
+        title: `${names.get(nodeId) ?? nodeId}${run.run > 1 ? `, volta ${run.run}` : ''}${run.failed ? ' (falhou)' : ''}`,
         model: run.model ?? run.family,
         detail: [
           `${COUNT.format(Math.round(run.ms / 100) / 10)} s`,
