@@ -17,6 +17,10 @@ export default defineConfig({
         'apps/console/src/api.ts',
         'apps/console/src/diagram-view.ts',
         'apps/console/src/studio.ts',
+        'apps/agents-demo/src/main.ts',
+        'apps/agents-demo/src/board.ts',
+        'apps/agents-demo/src/diagram.ts',
+        'apps/agents-demo/src/text.ts',
       ],
       reporter: ['text', 'json-summary'],
       thresholds: {

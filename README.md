@@ -240,6 +240,9 @@ autorizando mais uma volta.
 tokens, custo e id da sessão. `show --at`, o console e `fork` leem de lá; só o que
 vem depois da bifurcação chama um modelo de novo.
 
+Dá para ver sem instalar nada: **[bappoz.github.io/ebb](https://bappoz.github.io/ebb/)** confere o
+diagrama e passa uma sessão por cima dele, tudo no navegador.
+
 **Uma sessão que já aconteceu também dá para conferir.** `ebb:evidence` diz que
 ação comprova cada atividade, e `compare` anda pela sessão gravada do Claude Code
 ou do Codex apontando onde ela saiu do combinado:
@@ -325,15 +328,16 @@ qualquer byte diferente cria.
 
 ## Como está dividido
 
-| Pacote         | O que é                                                            |
-| -------------- | ------------------------------------------------------------------ |
-| `@ebb/store`   | Persistência. SQLite via `node:sqlite`; Postgres quando houver HA. |
-| `@ebb/runtime` | Ciclo de vida de instância: aplica comando, journala, persiste.    |
-| `@ebb/testing` | Fixture Vitest, relógio, workers dublês e cobertura BPMN.          |
-| `@ebb/agents`  | Agentes no diagrama: leitura, regras e comparação com sessões.     |
-| `@ebb/api`     | HTTP local para o console e integrações.                           |
-| `@ebb/cli`     | Definições, instâncias, jobs, agentes, incidentes e `ebb worker`.  |
-| `apps/console` | Operação, tarefas, incidentes e depurador visual de time-travel.   |
+| Pacote             | O que é                                                            |
+| ------------------ | ------------------------------------------------------------------ |
+| `@ebb/store`       | Persistência. SQLite via `node:sqlite`; Postgres quando houver HA. |
+| `@ebb/runtime`     | Ciclo de vida de instância: aplica comando, journala, persiste.    |
+| `@ebb/testing`     | Fixture Vitest, relógio, workers dublês e cobertura BPMN.          |
+| `@ebb/agents`      | Agentes no diagrama: leitura, regras e comparação com sessões.     |
+| `@ebb/api`         | HTTP local para o console e integrações.                           |
+| `@ebb/cli`         | Definições, instâncias, jobs, agentes, incidentes e `ebb worker`.  |
+| `apps/console`     | Operação, tarefas, incidentes e depurador visual de time-travel.   |
+| `apps/agents-demo` | A página que confere diagrama e sessão no navegador.               |
 
 ## Desenvolvimento
 

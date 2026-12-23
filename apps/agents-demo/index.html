@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>O agente seguiu o combinado?</title>
+    <meta
+      name="description"
+      content="Desenhe como um agente de IA deve trabalhar e compare com o que ele fez de verdade."
+    />
+    <meta name="theme-color" content="#e9e4d4" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23214a3e'/%3E%3Cpath d='M0 11h16' stroke='%23f3edda' stroke-width='2'/%3E%3Ccircle cx='8' cy='6' r='3' fill='%23ff5a3c'/%3E%3C/svg%3E"
+    />
+    <link rel="preload" href="./archivo.woff2" as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <header>
+      <h1 data-t="title"></h1>
+      <p data-t="lead"></p>
+      <nav>
+        <a href="https://github.com/Bappoz/ebb#agentes-de-ia-no-diagrama" data-t="code"></a>
+        <button type="button" id="language"></button>
+      </nav>
+    </header>
+    <main>
+      <section id="panel">
+        <div id="board" tabindex="0" role="img"></div>
+        <div id="transport">
+          <button type="button" id="play"></button>
+          <div id="tape">
+            <canvas id="ticks" aria-hidden="true"></canvas>
+            <input type="range" id="position" min="0" value="0" step="1" />
+          </div>
+          <p id="action"></p>
+        </div>
+      </section>
+      <div id="below">
+        <section id="verdict" aria-live="polite">
+          <h2 id="verdict-title"></h2>
+          <p id="verdict-text"></p>
+          <ol id="deviations"></ol>
+        </section>
+        <section>
+          <h2 data-t="sessionTitle"></h2>
+          <div class="choice" role="group" id="sessions">
+            <button type="button" data-session="careful" data-t="careful"></button>
+            <button type="button" data-session="hurried" data-t="hurried"></button>
+          </div>
+          <label class="file"
+            ><input type="file" id="session-file" accept=".jsonl" /><span data-t="open"></span
+          ></label>
+          <p data-t="privacy"></p>
+        </section>
+        <section>
+          <h2 data-t="breakTitle"></h2>
+          <p data-t="breakText"></p>
+          <div id="breaks">
+            <label
+              ><input type="checkbox" value="family" /><span data-t="breakFamily"></span
+            ></label>
+            <label
+              ><input type="checkbox" value="person" /><span data-t="breakPerson"></span
+            ></label>
+            <label><input type="checkbox" value="loop" /><span data-t="breakLoop"></span></label>
+          </div>
+          <label class="file"
+            ><input type="file" id="diagram-file" accept=".bpmn,.xml" /><span
+              data-t="openDiagram"
+            ></span
+          ></label>
+        </section>
+      </div>
+    </main>
+    <footer><p data-t="honest"></p></footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
